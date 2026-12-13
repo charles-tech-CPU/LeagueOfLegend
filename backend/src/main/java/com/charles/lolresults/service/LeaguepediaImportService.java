@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -38,6 +39,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class LeaguepediaImportService {
 
+    private static final String OVERVIEW_PAGE = "OverviewPage";
+    private static final String ALL_NAME = "AllName";
     private static final String LANES = "('Top','Jungle','Mid','Bot','Support')";
 
     private final LeaguepediaClient client;
@@ -81,14 +84,14 @@ public class LeaguepediaImportService {
         List<Draft> drafts = LeaguepediaPlanner.selectCompetitions(season, tournaments);
         List<String> pages = drafts.stream()
                 .flatMap(d -> d.pages().stream())
-                .map(p -> p.get("OverviewPage"))
+                .map(p -> p.get(OVERVIEW_PAGE))
                 .toList();
         List<Map<String, String>> matches = pages.isEmpty()
                 ? List.of()
                 : client.queryIn(
                         "MatchSchedule",
                         "OverviewPage,MatchId,Team1,Team2,BestOf,DateTime_UTC,Tab,Phase,N_MatchInTab,N_TabInPage,IsTiebreaker",
-                        "OverviewPage",
+                        OVERVIEW_PAGE,
                         pages,
                         null);
         List<CompetitionPlan> competitions = LeaguepediaPlanner.buildCompetitions(season, drafts, matches);
@@ -101,14 +104,13 @@ public class LeaguepediaImportService {
 
     private Map<String, TeamInfo> teams(Set<String> names) {
         Map<String, Map<String, String>> pages = new HashMap<>();
-        for (Map<String, String> r :
-                client.queryIn("Teams", "OverviewPage,Short,Region", "OverviewPage", names, null)) {
-            pages.put(r.get("OverviewPage"), r);
+        for (Map<String, String> r : client.queryIn("Teams", "OverviewPage,Short,Region", OVERVIEW_PAGE, names, null)) {
+            pages.put(r.get(OVERVIEW_PAGE), r);
         }
         Map<String, Set<String>> aliases = new HashMap<>();
         for (Map<String, String> r :
                 client.queryIn("TeamRedirects", "AllName,_pageName=Target", "_pageName", names, null)) {
-            aliases.computeIfAbsent(r.get("Target"), k -> new LinkedHashSet<>()).add(r.get("AllName"));
+            aliases.computeIfAbsent(r.get("Target"), k -> new LinkedHashSet<>()).add(r.get(ALL_NAME));
         }
         Map<String, TeamInfo> teams = new HashMap<>();
         for (String name : names) {
@@ -125,7 +127,7 @@ public class LeaguepediaImportService {
             int season, List<CompetitionPlan> competitions, Map<String, TeamInfo> teams, List<String> pages) {
         Set<String> teamNames = teams.keySet();
         List<Map<String, String>> registered =
-                client.queryIn("TournamentPlayers", "OverviewPage,Team,Link,Role", "OverviewPage", pages, null);
+                client.queryIn("TournamentPlayers", "OverviewPage,Team,Link,Role", OVERVIEW_PAGE, pages, null);
         List<Map<String, String>> players = client.queryIn(
                 "Players",
                 "OverviewPage,ID,Team,Role,NationalityPrimary,Country",
@@ -148,13 +150,13 @@ public class LeaguepediaImportService {
         Map<String, Set<String>> folded = new HashMap<>();
         if (!links.isEmpty()) {
             for (Map<String, String> r :
-                    client.queryIn("PlayerRedirects", "AllName,OverviewPage", "AllName", links, null)) {
-                exact.put(r.get("AllName"), r.get("OverviewPage"));
-                folded.computeIfAbsent(r.get("AllName").toLowerCase(Locale.ROOT), k -> new HashSet<>())
-                        .add(r.get("OverviewPage"));
+                    client.queryIn("PlayerRedirects", "AllName,OverviewPage", ALL_NAME, links, null)) {
+                exact.put(r.get(ALL_NAME), r.get(OVERVIEW_PAGE));
+                folded.computeIfAbsent(r.get(ALL_NAME).toLowerCase(Locale.ROOT), k -> new HashSet<>())
+                        .add(r.get(OVERVIEW_PAGE));
             }
         }
-        Function<String, String> pageOf = link -> {
+        UnaryOperator<String> pageOf = link -> {
             if (exact.containsKey(link)) {
                 return exact.get(link);
             }
@@ -167,26 +169,28 @@ public class LeaguepediaImportService {
         rosters.slots().forEach(s -> involved.add(s.page()));
         rosters.leaves().forEach(l -> involved.add(l.page()));
         Map<String, Map<String, String>> info = new HashMap<>();
-        players.forEach(p -> info.put(p.get("OverviewPage"), p));
+        players.forEach(p -> info.put(p.get(OVERVIEW_PAGE), p));
         Set<String> unknown = new TreeSet<>(involved);
         unknown.removeAll(info.keySet());
         if (!unknown.isEmpty()) {
-            client.queryIn("Players", "OverviewPage,ID,NationalityPrimary,Country", "OverviewPage", unknown, null)
-                    .forEach(p -> info.put(p.get("OverviewPage"), p));
+            client.queryIn("Players", "OverviewPage,ID,NationalityPrimary,Country", OVERVIEW_PAGE, unknown, null)
+                    .forEach(p -> info.put(p.get(OVERVIEW_PAGE), p));
         }
         Map<String, Set<String>> names = new HashMap<>();
         if (!involved.isEmpty()) {
             for (Map<String, String> r :
-                    client.queryIn("PlayerRedirects", "AllName,OverviewPage", "OverviewPage", involved, null)) {
-                names.computeIfAbsent(r.get("OverviewPage"), k -> new LinkedHashSet<>())
-                        .add(r.get("AllName"));
+                    client.queryIn("PlayerRedirects", "AllName,OverviewPage", OVERVIEW_PAGE, involved, null)) {
+                names.computeIfAbsent(r.get(OVERVIEW_PAGE), k -> new LinkedHashSet<>())
+                        .add(r.get(ALL_NAME));
             }
         }
         Function<String, PlayerInfo> player = page -> {
             Map<String, String> p = info.getOrDefault(page, Map.of());
             String pseudo = blankToNull(p.get("ID"));
             if (pseudo == null) {
-                pseudo = page.replaceAll("\\s*\\(.*\\)$", "").trim();
+                // "Kevin (Lee Sang-jun)" -> "Kevin"
+                int paren = page.indexOf(" (");
+                pseudo = (paren > 0 ? page.substring(0, paren) : page).trim();
             }
             String country = blankToNull(p.get("NationalityPrimary"));
             Set<String> all = new LinkedHashSet<>(names.getOrDefault(page, Set.of()));

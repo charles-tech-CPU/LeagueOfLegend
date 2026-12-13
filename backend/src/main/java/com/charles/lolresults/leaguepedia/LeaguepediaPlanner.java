@@ -28,7 +28,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -66,6 +65,13 @@ public final class LeaguepediaPlanner {
             Map.entry("League of Legends Circuit Oceania", "LCO"));
 
     static final String TBD = "TBD";
+    static final String IS_PLAYOFFS = "IsPlayoffs";
+    static final String LEAGUE = "League";
+    static final String OVERVIEW_PAGE = "OverviewPage";
+    static final String TEAM1 = "Team1";
+    static final String TEAM2 = "Team2";
+    static final String DATE_SORT = "Date_Sort";
+    static final String DIRECTION = "Direction";
 
     private static final Pattern EXCLUDED_NAME =
             Pattern.compile("qualifier|promotion|relegation", Pattern.CASE_INSENSITIVE);
@@ -106,9 +112,9 @@ public final class LeaguepediaPlanner {
     /** Pages Leaguepedia d'une competition (saison reguliere puis playoffs...), dans l'ordre. */
     public record Draft(List<Map<String, String>> pages, CompetitionSplit split) {
 
-        public Map<String, String> main() {
+        public Map<String, String> mainPage() {
             return pages.stream()
-                    .filter(p -> !"1".equals(p.get("IsPlayoffs")))
+                    .filter(p -> !"1".equals(p.get(IS_PLAYOFFS)))
                     .findFirst()
                     .orElse(pages.get(0));
         }
@@ -126,14 +132,14 @@ public final class LeaguepediaPlanner {
         Map<String, String> lastWithoutSplit = new HashMap<>();
         for (Map<String, String> t : selected) {
             CompetitionSplit split = explicitSplit(t);
-            String league = v(t, "League");
+            String league = v(t, LEAGUE);
             String key;
             if (split != null) {
                 key = league + "|" + split;
-            } else if ("1".equals(t.get("IsPlayoffs")) && lastWithoutSplit.containsKey(league)) {
+            } else if ("1".equals(t.get(IS_PLAYOFFS)) && lastWithoutSplit.containsKey(league)) {
                 key = lastWithoutSplit.get(league);
             } else {
-                key = "page|" + v(t, "OverviewPage");
+                key = "page|" + v(t, OVERVIEW_PAGE);
                 lastWithoutSplit.put(league, key);
             }
             byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(t);
@@ -148,7 +154,7 @@ public final class LeaguepediaPlanner {
         return "1".equals(t.get("IsOfficial"))
                 && !"1".equals(t.get("IsQualifier"))
                 && !EXCLUDED_NAME.matcher(v(t, "Name")).find()
-                && LEAGUE_CODES.containsKey(v(t, "League"));
+                && LEAGUE_CODES.containsKey(v(t, LEAGUE));
     }
 
     /** Saison : l'annee du nom si elle y figure, sinon celle de Leaguepedia. */
@@ -206,7 +212,7 @@ public final class LeaguepediaPlanner {
             int season, List<Draft> drafts, List<Map<String, String>> matchRows) {
         Map<String, List<Map<String, String>>> byPage = new HashMap<>();
         for (Map<String, String> m : matchRows) {
-            byPage.computeIfAbsent(v(m, "OverviewPage"), k -> new ArrayList<>()).add(m);
+            byPage.computeIfAbsent(v(m, OVERVIEW_PAGE), k -> new ArrayList<>()).add(m);
         }
         List<CompetitionPlan> plans = new ArrayList<>();
         for (Draft draft : drafts) {
@@ -234,7 +240,7 @@ public final class LeaguepediaPlanner {
     }
 
     static CompetitionPlan buildCompetition(int season, Draft draft, Map<String, List<Map<String, String>>> byPage) {
-        Map<String, String> main = draft.main();
+        Map<String, String> main = draft.mainPage();
         boolean event = isEvent(main);
         List<LocalDate> dates = new ArrayList<>();
         for (Map<String, String> page : draft.pages()) {
@@ -243,7 +249,7 @@ public final class LeaguepediaPlanner {
         }
         Map<String, StageRows> stages = new LinkedHashMap<>();
         for (Map<String, String> page : draft.pages()) {
-            List<Map<String, String>> rows = new ArrayList<>(byPage.getOrDefault(v(page, "OverviewPage"), List.of()));
+            List<Map<String, String>> rows = new ArrayList<>(byPage.getOrDefault(v(page, OVERVIEW_PAGE), List.of()));
             rows.sort(MATCH_ORDER);
             for (Map<String, String> m : rows) {
                 addToStage(stages, page, m, draft.split() != null || !event);
@@ -272,8 +278,8 @@ public final class LeaguepediaPlanner {
                 event ? null : Optional.ofNullable(draft.split()).orElse(monthSplit(start));
         String region = v(main, "Region");
         return new CompetitionPlan(
-                SOURCE_PREFIX + v(main, "OverviewPage"),
-                LEAGUE_CODES.getOrDefault(v(main, "League"), v(main, "League")),
+                SOURCE_PREFIX + v(main, OVERVIEW_PAGE),
+                LEAGUE_CODES.getOrDefault(v(main, LEAGUE), v(main, LEAGUE)),
                 truncate(PLAYOFFS_SUFFIX.matcher(v(main, "Name")).replaceAll("").trim(), 150),
                 event ? CompetitionType.INTERNATIONAL_EVENT : CompetitionType.REGIONAL_LEAGUE,
                 region.isEmpty() || "International".equals(region) ? null : region,
@@ -292,14 +298,14 @@ public final class LeaguepediaPlanner {
     private static void addToStage(
             Map<String, StageRows> stages, Map<String, String> page, Map<String, String> m, boolean league) {
         String tab = v(m, "Tab");
-        String overview = v(page, "OverviewPage");
+        String overview = v(page, OVERVIEW_PAGE);
         boolean playIn =
                 PLAY_IN.matcher(tab).find() || PLAY_IN.matcher(overview).find();
         String prefix = playIn ? "Play-In : " : "";
-        boolean tbd = isTbd(v(m, "Team1")) || isTbd(v(m, "Team2"));
+        boolean tbd = isTbd(v(m, TEAM1)) || isTbd(v(m, TEAM2));
         boolean tiebreak =
                 "1".equals(m.get("IsTiebreaker")) || TIEBREAK_TAB.matcher(tab).find();
-        boolean knockout = "1".equals(page.get("IsPlayoffs"))
+        boolean knockout = "1".equals(page.get(IS_PLAYOFFS))
                 || KO_TAB.matcher(tab).find()
                 || v(m, "Phase").toLowerCase(Locale.ROOT).contains("playoff");
         if (knockout && !tiebreak) {
@@ -332,7 +338,8 @@ public final class LeaguepediaPlanner {
         boolean pools = components.size() > 1
                 && components.stream().allMatch(c -> teamsOf(c).size() >= 3);
         boolean swiss = s.name.endsWith("Phase suisse");
-        StageFormat format = swiss ? StageFormat.SWISS : roundRobinFormat(pools ? components : List.of(s.rows));
+        List<List<Map<String, String>>> pooled = pools ? components : List.of(s.rows);
+        StageFormat format = swiss ? StageFormat.SWISS : roundRobinFormat(pooled);
         List<String> groups = new ArrayList<>();
         List<MatchPlan> matches = new ArrayList<>();
         String groupPrefix = s.playIn ? "Play-In " : "";
@@ -414,12 +421,12 @@ public final class LeaguepediaPlanner {
             Map<String, String> m, LocalDate fallback, String round, MatchPhase phase, String side, String group) {
         Optional<LocalDateTime> kickoff = kickoff(m);
         String key = v(m, "MatchId").isBlank()
-                ? v(m, "OverviewPage") + "#" + v(m, "Tab") + "#" + v(m, "N_MatchInTab")
+                ? v(m, OVERVIEW_PAGE) + "#" + v(m, "Tab") + "#" + v(m, "N_MatchInTab")
                 : v(m, "MatchId");
         return new MatchPlan(
                 truncate(SOURCE_PREFIX + key, 255),
-                teamOrNull(v(m, "Team1")),
-                teamOrNull(v(m, "Team2")),
+                teamOrNull(v(m, TEAM1)),
+                teamOrNull(v(m, TEAM2)),
                 kickoff.map(LocalDateTime::toLocalDate).orElse(fallback),
                 kickoff.map(LocalDateTime::toLocalTime).orElse(null),
                 bestOf(v(m, "BestOf")),
@@ -437,27 +444,27 @@ public final class LeaguepediaPlanner {
     /** Poules = composantes connexes du graphe "qui joue contre qui", dans l'ordre de leur premier match. */
     static List<List<Map<String, String>>> components(List<Map<String, String>> rows) {
         Map<String, String> parent = new HashMap<>();
-        UnaryOperator<String> find = new UnaryOperator<>() {
-            @Override
-            public String apply(String x) {
-                parent.putIfAbsent(x, x);
-                String root = x;
-                while (!parent.get(root).equals(root)) {
-                    root = parent.get(root);
-                }
-                parent.put(x, root);
-                return root;
-            }
-        };
+        UnaryOperator<String> find = x -> root(parent, x);
         for (Map<String, String> m : rows) {
-            parent.put(find.apply(v(m, "Team1")), find.apply(v(m, "Team2")));
+            parent.put(find.apply(v(m, TEAM1)), find.apply(v(m, TEAM2)));
         }
         Map<String, List<Map<String, String>>> groups = new LinkedHashMap<>();
         for (Map<String, String> m : rows) {
-            groups.computeIfAbsent(find.apply(v(m, "Team1")), k -> new ArrayList<>())
+            groups.computeIfAbsent(find.apply(v(m, TEAM1)), k -> new ArrayList<>())
                     .add(m);
         }
         return new ArrayList<>(groups.values());
+    }
+
+    /** Racine de x dans l'union-find (avec compression du chemin). */
+    private static String root(Map<String, String> parent, String x) {
+        parent.putIfAbsent(x, x);
+        String root = x;
+        while (!parent.get(root).equals(root)) {
+            root = parent.get(root);
+        }
+        parent.put(x, root);
+        return root;
     }
 
     /** Toutes les rencontres jouees une fois (ou deux) : poule simple (ou aller-retour) ; sinon OTHER. */
@@ -467,8 +474,8 @@ public final class LeaguepediaPlanner {
             int n = teamsOf(pool).size();
             Map<String, Integer> pairs = new HashMap<>();
             for (Map<String, String> m : pool) {
-                String a = v(m, "Team1");
-                String b = v(m, "Team2");
+                String a = v(m, TEAM1);
+                String b = v(m, TEAM2);
                 pairs.merge(a.compareTo(b) < 0 ? a + "|" + b : b + "|" + a, 1, Integer::sum);
             }
             int max = pairs.values().stream().max(Integer::compare).orElse(0);
@@ -484,7 +491,7 @@ public final class LeaguepediaPlanner {
     private static Set<String> teamsOf(List<Map<String, String>> rows) {
         Set<String> teams = new LinkedHashSet<>();
         for (Map<String, String> m : rows) {
-            for (String t : List.of(v(m, "Team1"), v(m, "Team2"))) {
+            for (String t : List.of(v(m, TEAM1), v(m, TEAM2))) {
                 if (!isTbd(t)) {
                     teams.add(t);
                 }
@@ -590,7 +597,7 @@ public final class LeaguepediaPlanner {
             List<Map<String, String>> tournamentPlayers,
             List<Map<String, String>> players,
             List<Map<String, String>> rosterChanges,
-            Function<String, String> pageOf) {
+            UnaryOperator<String> pageOf) {
         Map<String, String> teamByLower = new HashMap<>();
         teams.forEach(t -> teamByLower.put(t.toLowerCase(Locale.ROOT), t));
 
@@ -601,7 +608,7 @@ public final class LeaguepediaPlanner {
             String team = teamByLower.get(v(rc, "Team").toLowerCase(Locale.ROOT));
             if (team == null
                     || laneOf(v(rc, "Roles")) == null
-                    || v(rc, "Date_Sort").length() < 10) {
+                    || v(rc, DATE_SORT).length() < 10) {
                 continue;
             }
             String key = pageOf.apply(v(rc, "Player")).toLowerCase(Locale.ROOT) + "|" + team;
@@ -618,7 +625,7 @@ public final class LeaguepediaPlanner {
                     candidates, teamByLower, v(tp, "Team"), pageOf.apply(v(tp, "Link")), laneOf(v(tp, "Role")), true);
         }
         for (Map<String, String> p : players) {
-            addCandidate(candidates, teamByLower, v(p, "Team"), v(p, "OverviewPage"), laneOf(v(p, "Role")), false);
+            addCandidate(candidates, teamByLower, v(p, "Team"), v(p, OVERVIEW_PAGE), laneOf(v(p, "Role")), false);
         }
 
         Map<String, RosterSlot> byPage = new LinkedHashMap<>();
@@ -628,15 +635,14 @@ public final class LeaguepediaPlanner {
                 boolean anyRegistered = lane.getValue().containsValue(true);
                 for (var c : lane.getValue().entrySet()) {
                     Map<String, String> move = lastMove.get(c.getKey().toLowerCase(Locale.ROOT) + "|" + team.getKey());
-                    if (move != null && "Leave".equals(v(move, "Direction"))) {
+                    if (move != null && "Leave".equals(v(move, DIRECTION))) {
                         continue;
                     }
                     if (anyRegistered && !c.getValue()) {
                         continue;
                     }
-                    LocalDate join = move == null
-                            ? null
-                            : parseDate(v(move, "Date_Sort")).orElse(null);
+                    LocalDate join =
+                            move == null ? null : parseDate(v(move, DATE_SORT)).orElse(null);
                     slots.add(new RosterSlot(c.getKey(), team.getKey(), lane.getKey(), join));
                 }
                 if (!anyRegistered && slots.size() > 1) {
@@ -654,14 +660,14 @@ public final class LeaguepediaPlanner {
 
         List<Leave> leaves = new ArrayList<>();
         for (Map<String, String> move : lastMove.values()) {
-            if (!"Leave".equals(v(move, "Direction"))) {
+            if (!"Leave".equals(v(move, DIRECTION))) {
                 continue;
             }
             String page = pageOf.apply(v(move, "Player"));
             String team = teamByLower.get(v(move, "Team").toLowerCase(Locale.ROOT));
             RosterSlot kept = byPage.get(page);
             if (kept == null || !kept.team().equals(team)) {
-                leaves.add(new Leave(page, team, parseDate(v(move, "Date_Sort")).orElseThrow()));
+                leaves.add(new Leave(page, team, parseDate(v(move, DATE_SORT)).orElseThrow()));
             }
         }
         leaves.sort(Comparator.comparing(Leave::date).thenComparing(Leave::page));
@@ -682,7 +688,7 @@ public final class LeaguepediaPlanner {
         candidates
                 .computeIfAbsent(team, k -> new TreeMap<>())
                 .computeIfAbsent(lane, k -> new LinkedHashMap<>())
-                .merge(page, registered, Boolean::logicalOr);
+                .merge(page, registered, (a, b) -> a || b);
     }
 
     private static boolean laterJoin(RosterSlot a, RosterSlot b) {
@@ -693,7 +699,7 @@ public final class LeaguepediaPlanner {
     }
 
     private static String moveOrder(Map<String, String> rc) {
-        return v(rc, "Date_Sort").substring(0, 10) + ("Join".equals(v(rc, "Direction")) ? "1" : "0");
+        return v(rc, DATE_SORT).substring(0, 10) + ("Join".equals(v(rc, DIRECTION)) ? "1" : "0");
     }
 
     /** Poste de jeu d'un role Leaguepedia ("Mid", "['Bot']"...), nul pour un coach, un streamer... */

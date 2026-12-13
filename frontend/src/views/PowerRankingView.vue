@@ -252,7 +252,7 @@ function highlightChanges(before, data) {
 }
 
 function onVisible() {
-  if (document.visibilityState === 'visible') load()
+  if (document.visibilityState === 'visible') void load()
 }
 
 let unsubscribe = null
@@ -263,7 +263,7 @@ onMounted(async () => {
   await load()
   unsubscribe = onMatchChanged(load)
   timer = setInterval(() => {
-    if (document.visibilityState === 'visible') load()
+    if (document.visibilityState === 'visible') void load()
   }, REFRESH_MS)
   document.addEventListener('visibilitychange', onVisible)
 })
@@ -280,7 +280,7 @@ watch(season, () => {
   rows.value = []
   region.value = null
   expanded.value = false
-  load()
+  void load()
 })
 </script>
 

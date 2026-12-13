@@ -20,7 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 
 public class LeaguepediaPlannerTest {
@@ -112,7 +112,7 @@ public class LeaguepediaPlannerTest {
         Draft lec = drafts.get(0);
         assertThat(lec.split()).isEqualTo(CompetitionSplit.WINTER);
         assertThat(lec.pages()).extracting(p -> p.get("OverviewPage")).containsExactly(WINTER, WINTER_PO);
-        assertThat(lec.main().get("OverviewPage")).isEqualTo(WINTER);
+        assertThat(lec.mainPage().get("OverviewPage")).isEqualTo(WINTER);
         assertThat(drafts.get(1).split()).isNull();
     }
 
@@ -317,7 +317,7 @@ public class LeaguepediaPlannerTest {
                         "Leave",
                         "Roles",
                         "['Top']"));
-        Function<String, String> pageOf = link -> link.equals("rooster") ? "Rooster" : link;
+        UnaryOperator<String> pageOf = link -> link.equals("rooster") ? "Rooster" : link;
 
         Rosters rosters = LeaguepediaPlanner.rosters(teams, registered, players, changes, pageOf);
 

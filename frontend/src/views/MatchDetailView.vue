@@ -488,7 +488,7 @@ async function load() {
 
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
-  load()
+  void load()
 })
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 </script>
