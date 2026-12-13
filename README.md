@@ -132,6 +132,16 @@ L'API de Leaguepedia limite fortement les requêtes anonymes : le script attend 
 
 Les **logos** des équipes de l'historique sont chargés par `import/import_logos.py`, qui génère `V32__team_logos.sql`. Ce sont des miniatures WebP de 256 px venant de Leaguepedia. Seules les équipes **sans logo** sont complétées : un logo chargé à la main n'est jamais écrasé.
 
+### Importer une nouvelle saison depuis l'appli
+
+Sur la page **Compétitions**, le bloc **Importer depuis Leaguepedia** importe une saison (par défaut la suivante à partir de novembre) :
+
+- les **championnats** dont le calendrier est publié (ligues majeures et événements officiels, sans qualifications ni promotions), avec leurs phases et tous leurs **matchs** ; les playoffs sont posés dès que Leaguepedia les publie, les équipes se remplissent aux imports suivants ;
+- les **équipes** : reprises par nom, ancien nom (l'équipe est alors renommée et l'ancien nom passe dans l'historique) ou code court, créées sinon ;
+- les **effectifs** : joueurs inscrits au tournoi (sinon fiche Leaguepedia du joueur), créés si besoin, transferts et départs datés d'après les mouvements Leaguepedia.
+
+L'import est rejouable à volonté : relance-le quand une ligue sort son calendrier ou quand les effectifs bougent. Seul ce qui manque est ajouté ; un match pas encore joué suit les changements d'horaire, mais un match joué, un score ou une manche saisis ne sont jamais modifiés. Côté serveur : `POST /api/import/leaguepedia/{saison}`.
+
 Pour créer un tournoi à la main, utilise **Compétitions → Ajouter une compétition**, puis l'onglet **Format**. Chaque phase (poules aller simple ou aller-retour, ronde suisse, élimination simple ou double) génère ses matchs.
 
 ## 9. Pistes d'évolution (hors v1)

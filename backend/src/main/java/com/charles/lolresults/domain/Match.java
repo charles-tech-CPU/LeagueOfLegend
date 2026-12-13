@@ -109,4 +109,8 @@ public class Match {
     @ManyToOne
     @JoinColumn(name = "mvp_player_id")
     private Player mvp;
+
+    /** Match d'origine d'un import (ex: "leaguepedia:<MatchId>"), nul si saisi a la main. */
+    @Column(name = "source_key", length = 255)
+    private String sourceKey;
 }

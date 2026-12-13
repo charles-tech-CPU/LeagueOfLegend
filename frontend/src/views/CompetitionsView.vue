@@ -4,6 +4,40 @@
     <p class="subtitle">Choisis une saison, puis une ligue pour voir son classement, son bracket et ses résultats.</p>
   </header>
 
+  <section class="import-panel" aria-label="Import Leaguepedia">
+    <form class="import-form" @submit.prevent="runImport">
+      <span class="import-title">Importer depuis Leaguepedia</span>
+      <input
+        v-model.number="importSeason"
+        class="year"
+        type="number"
+        min="2011"
+        :max="maxImportSeason"
+        aria-label="Saison à importer"
+        required
+      />
+      <button type="submit" :disabled="importing">
+        {{ importing ? 'Import en cours…' : 'Importer la saison' }}
+      </button>
+    </form>
+    <p class="import-hint">
+      Championnats et calendrier, équipes et effectifs (nouveaux joueurs, transferts, départs).
+      Relance l'import quand de nouveaux calendriers sortent : seul ce qui manque est ajouté, rien de ce que tu as saisi n'est écrasé.
+    </p>
+    <div v-if="importResult" class="import-result">
+      <strong>Saison {{ importResult.season }} importée.</strong>
+      <span v-if="importResult.competitions.length"> {{ importResult.competitions.join(', ') }}.</span>
+      <span v-else> Aucun calendrier publié pour l'instant.</span>
+      <ul>
+        <li>{{ importResult.competitionsCreated }} compétition(s) créée(s), {{ importResult.matchesCreated }} match(s) ajouté(s), {{ importResult.matchesUpdated }} reprogrammé(s)</li>
+        <li>{{ importResult.teamsCreated }} équipe(s) créée(s), {{ importResult.teamsRenamed }} renommée(s)</li>
+        <li>{{ importResult.playersCreated }} joueur(s) créé(s), {{ importResult.playerMoves }} arrivée(s), {{ importResult.playerDepartures }} départ(s)</li>
+        <li v-for="w in importResult.warnings" :key="w" class="import-warning">{{ w }}</li>
+      </ul>
+    </div>
+    <p v-if="importError" class="error">{{ importError }}</p>
+  </section>
+
   <nav v-if="seasons.length" class="seasons" aria-label="Saisons">
     <router-link
       v-for="s in seasons"
@@ -82,6 +116,14 @@ const seasons = ref([])
 const competitions = ref([])
 const loaded = ref(false)
 const error = ref('')
+
+// Import Leaguepedia : a partir de novembre, la saison suivante est proposee (les calendriers sortent en hiver).
+const now = new Date()
+const maxImportSeason = now.getFullYear() + 1
+const importSeason = ref(now.getMonth() >= 10 ? now.getFullYear() + 1 : now.getFullYear())
+const importing = ref(false)
+const importResult = ref(null)
+const importError = ref('')
 
 // Saison choisie dans l'URL (?season=2013), la plus recente par defaut.
 const season = computed(() => Number(route.query.season) || seasons.value[0]?.season || null)
@@ -163,11 +205,64 @@ async function submit() {
   }
 }
 
+async function runImport() {
+  importing.value = true
+  importError.value = ''
+  importResult.value = null
+  try {
+    importResult.value = await api.importLeaguepediaSeason(importSeason.value)
+    seasons.value = await api.getSeasons()
+    if (season.value === importSeason.value) {
+      await loadSeason()
+    } else {
+      router.push({ query: { season: importSeason.value } })
+    }
+  } catch (e) {
+    importError.value = e.response?.data?.error ?? "Erreur lors de l'import Leaguepedia."
+  } finally {
+    importing.value = false
+  }
+}
+
 watch(() => route.query.season, loadSeason)
 onMounted(load)
 </script>
 
 <style scoped>
+.import-panel {
+  margin: 10px 0 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.import-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.import-title {
+  font-family: "Outfit", sans-serif;
+  font-weight: 700;
+}
+.import-hint {
+  margin: 8px 0 0;
+  font-size: 0.84em;
+  color: var(--text-muted);
+}
+.import-result {
+  margin-top: 10px;
+  font-size: 0.9em;
+}
+.import-result ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+}
+.import-warning {
+  color: var(--text);
+}
 .seasons {
   display: flex;
   flex-wrap: wrap;

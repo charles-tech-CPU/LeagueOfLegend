@@ -37,6 +37,10 @@ public class Player {
     @Column(nullable = false, length = 10)
     private Position position;
 
+    /** Page Leaguepedia du joueur (ex: "leaguepedia:Caps"), nulle si saisi a la main. */
+    @Column(name = "source_key", length = 255)
+    private String sourceKey;
+
     public Player(Team team, String pseudo, String nationality, Position position) {
         this.team = team;
         this.pseudo = pseudo;

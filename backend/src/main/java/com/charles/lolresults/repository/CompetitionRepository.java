@@ -11,6 +11,10 @@ public interface CompetitionRepository extends JpaRepository<Competition, Long> 
 
     List<Competition> findBySeason(Integer season);
 
+    Optional<Competition> findBySourceKey(String sourceKey);
+
+    Optional<Competition> findByName(String name);
+
     /** [saison, nombre de competitions], de la plus recente a la plus ancienne. */
     @Query("select c.season, count(c) from Competition c group by c.season order by c.season desc")
     List<Object[]> countBySeason();
