@@ -45,3 +45,10 @@ app:
     # Liste de motifs separes par des virgules (ex: http://*:8180,https://*:8280).
     # Absente ou vide : Vite en LAN et acces HTTPS via Tailscale (WebConfig.DEFAULT_ALLOWED_ORIGINS).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+  leaguepedia:
+    auto-import:
+      # Import quotidien de la saison en cours (la suivante a partir de novembre) : calendriers,
+      # horaires, effectifs et mercato. false pour le couper (ex: base de dev locale).
+      enabled: ${LEAGUEPEDIA_AUTO_IMPORT:true}
+      # Chaque jour a 5 h 30, heure de Paris (format cron Spring : s min h jour mois jour-semaine).
+      cron: ${LEAGUEPEDIA_AUTO_IMPORT_CRON:0 30 5 * * *}

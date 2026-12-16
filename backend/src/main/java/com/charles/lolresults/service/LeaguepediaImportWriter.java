@@ -5,6 +5,7 @@ import com.charles.lolresults.domain.CompetitionGroup;
 import com.charles.lolresults.domain.CompetitionStage;
 import com.charles.lolresults.domain.Match;
 import com.charles.lolresults.domain.MatchStatus;
+import com.charles.lolresults.domain.MercatoTransfer;
 import com.charles.lolresults.domain.Player;
 import com.charles.lolresults.domain.PlayerStint;
 import com.charles.lolresults.domain.StageFormat;
@@ -20,10 +21,12 @@ import com.charles.lolresults.leaguepedia.SeasonPlan.PlayerInfo;
 import com.charles.lolresults.leaguepedia.SeasonPlan.RosterEntry;
 import com.charles.lolresults.leaguepedia.SeasonPlan.StagePlan;
 import com.charles.lolresults.leaguepedia.SeasonPlan.TeamInfo;
+import com.charles.lolresults.leaguepedia.SeasonPlan.TransferPlan;
 import com.charles.lolresults.repository.CompetitionGroupRepository;
 import com.charles.lolresults.repository.CompetitionRepository;
 import com.charles.lolresults.repository.CompetitionStageRepository;
 import com.charles.lolresults.repository.MatchRepository;
+import com.charles.lolresults.repository.MercatoTransferRepository;
 import com.charles.lolresults.repository.PlayerRepository;
 import com.charles.lolresults.repository.PlayerStintRepository;
 import com.charles.lolresults.repository.TeamNameRepository;
@@ -60,6 +63,7 @@ public class LeaguepediaImportWriter {
     private final TeamNameRepository teamNameRepository;
     private final PlayerRepository playerRepository;
     private final PlayerStintRepository stintRepository;
+    private final MercatoTransferRepository transferRepository;
 
     public LeaguepediaImportWriter(
             CompetitionRepository competitionRepository,
@@ -69,7 +73,8 @@ public class LeaguepediaImportWriter {
             TeamRepository teamRepository,
             TeamNameRepository teamNameRepository,
             PlayerRepository playerRepository,
-            PlayerStintRepository stintRepository) {
+            PlayerStintRepository stintRepository,
+            MercatoTransferRepository transferRepository) {
         this.competitionRepository = competitionRepository;
         this.stageRepository = stageRepository;
         this.groupRepository = groupRepository;
@@ -78,6 +83,7 @@ public class LeaguepediaImportWriter {
         this.teamNameRepository = teamNameRepository;
         this.playerRepository = playerRepository;
         this.stintRepository = stintRepository;
+        this.transferRepository = transferRepository;
     }
 
     /** Compteurs du bilan, remplis au fil de l'ecriture. */
@@ -92,6 +98,7 @@ public class LeaguepediaImportWriter {
         int playersCreated;
         int playerMoves;
         int playerDepartures;
+        int transfers;
     }
 
     @Transactional
@@ -102,6 +109,7 @@ public class LeaguepediaImportWriter {
             writeCompetition(c, teams, report);
         }
         writeRosters(plan, teams, today, report);
+        writeTransfers(plan, teams, report);
         return new LeaguepediaImportDto(
                 plan.season(),
                 report.competitions,
@@ -113,6 +121,7 @@ public class LeaguepediaImportWriter {
                 report.playersCreated,
                 report.playerMoves,
                 report.playerDepartures,
+                report.transfers,
                 report.warnings);
     }
 
@@ -390,6 +399,55 @@ public class LeaguepediaImportWriter {
             changed = true;
         }
         return changed;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Mercato
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Remplace les transferts importes de la saison par ceux du plan : ils sont recalcules a
+     * chaque import (un depart deja connu peut trouver son arrivee). Joueur, equipes et
+     * competition sont relies a la base quand ils y sont, sans jamais rien creer.
+     */
+    private void writeTransfers(SeasonPlan plan, Map<String, Team> teams, Report report) {
+        transferRepository.deleteImported(plan.season());
+        if (plan.transfers().isEmpty()) {
+            return;
+        }
+        Map<String, Team> byName = new HashMap<>();
+        for (Team t : teamRepository.findAll()) {
+            byName.putIfAbsent(lower(t.getName()), t);
+        }
+        teams.forEach((name, team) -> byName.put(lower(name), team));
+        Map<String, Player> players = new HashMap<>();
+        for (Player p : playerRepository.findAll()) {
+            if (p.getSourceKey() != null) {
+                players.put(p.getSourceKey(), p);
+            }
+        }
+        Map<String, Optional<Competition>> competitions = new HashMap<>();
+        for (TransferPlan t : plan.transfers()) {
+            MercatoTransfer transfer = new MercatoTransfer();
+            transfer.setSourceKey(t.sourceKey());
+            transfer.setSeason(plan.season());
+            transfer.setTransferDate(t.date());
+            transfer.setPlayer(players.get(LeaguepediaPlanner.SOURCE_PREFIX + t.page()));
+            transfer.setPlayerName(LeaguepediaPlanner.truncate(t.pseudo(), 100));
+            transfer.setPosition(t.position());
+            transfer.setFromTeam(t.fromTeam() == null ? null : byName.get(lower(t.fromTeam())));
+            transfer.setFromTeamName(t.fromTeam() == null ? null : LeaguepediaPlanner.truncate(t.fromTeam(), 150));
+            transfer.setToTeam(t.toTeam() == null ? null : byName.get(lower(t.toTeam())));
+            transfer.setToTeamName(t.toTeam() == null ? null : LeaguepediaPlanner.truncate(t.toTeam(), 150));
+            transfer.setLeague(LeaguepediaPlanner.truncate(t.league(), 20));
+            if (t.competition() != null) {
+                transfer.setCompetition(competitions
+                        .computeIfAbsent(t.competition(), competitionRepository::findBySourceKey)
+                        .orElse(null));
+            }
+            transferRepository.save(transfer);
+            report.transfers++;
+        }
     }
 
     // ---------------------------------------------------------------------------------------

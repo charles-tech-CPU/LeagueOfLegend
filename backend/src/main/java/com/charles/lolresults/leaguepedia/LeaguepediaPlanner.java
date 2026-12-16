@@ -674,6 +674,188 @@ public final class LeaguepediaPlanner {
         return new Rosters(new ArrayList<>(byPage.values()), leaves);
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Mercato
+    // ---------------------------------------------------------------------------------------
+
+    /** Ecart maximal entre un depart et l'arrivee qui le suit pour y voir un seul transfert. */
+    static final int PAIRING_DAYS = 90;
+    /** Arrivee annoncee juste avant le depart de l'ancienne equipe : meme transfert. */
+    static final int EARLY_JOIN_DAYS = 7;
+
+    /**
+     * Transfert d'un joueur (page Leaguepedia) : equipe quittee et equipe rejointe (noms
+     * Leaguepedia, nulle si aucune : agent libre, retraite, debutant), a la date donnee.
+     */
+    public record Move(String page, String fromTeam, String toTeam, LocalDate date, Position position) {}
+
+    /** Mouvement brut de RosterChanges, une fois nettoye. */
+    private record RosterEvent(String page, String team, LocalDate date, boolean join, Position lane) {}
+
+    /**
+     * Equipes des ligues regionales (pas des evenements internationaux) des competitions donnees,
+     * avec le code de leur ligue : celles que le mercato suit.
+     */
+    public static Map<String, String> leagueTeams(List<CompetitionPlan> competitions) {
+        Map<String, String> teams = new TreeMap<>();
+        for (CompetitionPlan c : competitions) {
+            if (c.type() != CompetitionType.REGIONAL_LEAGUE) {
+                continue;
+            }
+            for (String team : teamNames(List.of(c))) {
+                teams.put(team, c.code());
+            }
+        }
+        return teams;
+    }
+
+    /** Pages des ligues regionales parmi les competitions retenues (calendrier deja joue ou a venir). */
+    public static Map<String, String> regionalPages(List<Draft> drafts) {
+        Map<String, String> pages = new LinkedHashMap<>();
+        for (Draft d : drafts) {
+            Map<String, String> main = d.mainPage();
+            if (isEvent(main)) {
+                continue;
+            }
+            String code = LEAGUE_CODES.getOrDefault(v(main, LEAGUE), v(main, LEAGUE));
+            d.pages().forEach(p -> pages.put(v(p, OVERVIEW_PAGE), code));
+        }
+        return pages;
+    }
+
+    /**
+     * Transferts entre {@code from} et {@code to} (inclus) qui touchent au moins une equipe
+     * suivie : chaque depart est rapproche de l'arrivee qui le suit (dans les {@value
+     * #PAIRING_DAYS} jours), une arrivee seule vient de nulle part, un depart seul ne mene nulle
+     * part. Une prolongation (depart et arrivee le meme jour dans la meme equipe) n'est pas un
+     * transfert ; les coachs et autres roles hors jeu sont ignores.
+     *
+     * @param tracked equipes suivies (noms Leaguepedia)
+     * @param changes lignes RosterChanges (Player, Team, Date_Sort, Direction, Roles)
+     * @param pageOf lien Leaguepedia (pseudo, redirection) -> page du joueur
+     */
+    public static List<Move> transfers(
+            LocalDate from,
+            LocalDate to,
+            Set<String> tracked,
+            List<Map<String, String>> changes,
+            UnaryOperator<String> pageOf) {
+        Map<String, String> trackedByLower = new HashMap<>();
+        tracked.forEach(t -> trackedByLower.put(t.toLowerCase(Locale.ROOT), t));
+
+        Map<String, List<RosterEvent>> byPlayer = new TreeMap<>();
+        Set<String> seen = new HashSet<>();
+        for (Map<String, String> rc : changes) {
+            RosterEvent e = rosterEvent(rc, trackedByLower, pageOf);
+            if (e == null || e.date().isBefore(from) || e.date().isAfter(to)) {
+                continue;
+            }
+            String key = (e.page() + "|" + e.team() + "|" + e.date() + "|" + e.join()).toLowerCase(Locale.ROOT);
+            if (seen.add(key)) {
+                byPlayer.computeIfAbsent(e.page().toLowerCase(Locale.ROOT), k -> new ArrayList<>())
+                        .add(e);
+            }
+        }
+
+        List<Move> moves = new ArrayList<>();
+        for (List<RosterEvent> events : byPlayer.values()) {
+            for (Move m : pair(withoutExtensions(events))) {
+                boolean touchesTracked = (m.fromTeam() != null && tracked.contains(m.fromTeam()))
+                        || (m.toTeam() != null && tracked.contains(m.toTeam()));
+                if (touchesTracked && !sameTeam(m.fromTeam(), m.toTeam())) {
+                    moves.add(m);
+                }
+            }
+        }
+        moves.sort(Comparator.comparing(Move::date).thenComparing(Move::page));
+        return moves;
+    }
+
+    private static RosterEvent rosterEvent(
+            Map<String, String> rc, Map<String, String> trackedByLower, UnaryOperator<String> pageOf) {
+        String direction = v(rc, DIRECTION);
+        String link = v(rc, "Player").trim();
+        String team = v(rc, "Team").trim();
+        Position lane = laneOf(v(rc, "Roles"));
+        LocalDate date = parseDate(v(rc, DATE_SORT)).orElse(null);
+        if (!("Join".equals(direction) || "Leave".equals(direction))
+                || link.isEmpty()
+                || team.isEmpty()
+                || lane == null
+                || date == null) {
+            return null;
+        }
+        String canonical = trackedByLower.getOrDefault(team.toLowerCase(Locale.ROOT), team);
+        return new RosterEvent(pageOf.apply(link), canonical, date, "Join".equals(direction), lane);
+    }
+
+    /**
+     * Mouvements d'un joueur dans l'ordre (a date egale, le depart d'abord), sans les
+     * prolongations ni les mouvements saisis deux fois.
+     */
+    private static List<RosterEvent> withoutExtensions(List<RosterEvent> events) {
+        List<RosterEvent> sorted = new ArrayList<>(events);
+        sorted.sort(Comparator.comparing(RosterEvent::date)
+                .thenComparing(RosterEvent::join)
+                .thenComparing(RosterEvent::team));
+        List<RosterEvent> kept = new ArrayList<>();
+        for (RosterEvent e : sorted) {
+            boolean extension = sorted.stream()
+                    .anyMatch(o -> o.join() != e.join() && o.date().equals(e.date()) && sameTeam(o.team(), e.team()));
+            if (extension) {
+                continue;
+            }
+            // Meme mouvement saisi deux fois (annonce puis officialisation) : un seul depart (le
+            // dernier, le plus proche de l'arrivee), une seule arrivee (la premiere).
+            RosterEvent previous = kept.isEmpty() ? null : kept.get(kept.size() - 1);
+            if (previous != null && previous.join() == e.join() && sameTeam(previous.team(), e.team())) {
+                if (!e.join()) {
+                    kept.set(kept.size() - 1, e);
+                }
+                continue;
+            }
+            kept.add(e);
+        }
+        return kept;
+    }
+
+    private static List<Move> pair(List<RosterEvent> events) {
+        List<Move> moves = new ArrayList<>();
+        int i = 0;
+        while (i < events.size()) {
+            RosterEvent e = events.get(i);
+            RosterEvent next = i + 1 < events.size() ? events.get(i + 1) : null;
+            if (!e.join()) {
+                if (next != null && next.join() && within(e.date(), next.date(), PAIRING_DAYS)) {
+                    moves.add(new Move(e.page(), e.team(), next.team(), next.date(), next.lane()));
+                    i += 2;
+                } else {
+                    moves.add(new Move(e.page(), e.team(), null, e.date(), e.lane()));
+                    i++;
+                }
+            } else if (next != null
+                    && !next.join()
+                    && !sameTeam(next.team(), e.team())
+                    && within(e.date(), next.date(), EARLY_JOIN_DAYS)) {
+                moves.add(new Move(e.page(), next.team(), e.team(), e.date(), e.lane()));
+                i += 2;
+            } else {
+                moves.add(new Move(e.page(), null, e.team(), e.date(), e.lane()));
+                i++;
+            }
+        }
+        return moves;
+    }
+
+    /** {@code later} au plus {@code days} jours apres {@code earlier} (et pas avant). */
+    private static boolean within(LocalDate earlier, LocalDate later, int days) {
+        return !later.isBefore(earlier) && !later.isAfter(earlier.plusDays(days));
+    }
+
+    private static boolean sameTeam(String a, String b) {
+        return a != null && b != null && a.equalsIgnoreCase(b);
+    }
+
     private static void addCandidate(
             Map<String, Map<Position, Map<String, Boolean>>> candidates,
             Map<String, String> teamByLower,

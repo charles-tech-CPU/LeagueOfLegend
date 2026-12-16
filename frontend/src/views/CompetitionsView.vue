@@ -21,7 +21,8 @@
       </button>
     </form>
     <p class="import-hint">
-      Championnats et calendrier, équipes et effectifs (nouveaux joueurs, transferts, départs).
+      Championnats et calendrier, équipes et effectifs (nouveaux joueurs, transferts, départs), mercato.
+      L'import de la saison à venir est aussi relancé automatiquement chaque matin.
       Relance l'import quand de nouveaux calendriers sortent : seul ce qui manque est ajouté, rien de ce que tu as saisi n'est écrasé.
     </p>
     <div v-if="importResult" class="import-result">
@@ -32,6 +33,10 @@
         <li>{{ importResult.competitionsCreated }} compétition(s) créée(s), {{ importResult.matchesCreated }} match(s) ajouté(s), {{ importResult.matchesUpdated }} reprogrammé(s)</li>
         <li>{{ importResult.teamsCreated }} équipe(s) créée(s), {{ importResult.teamsRenamed }} renommée(s)</li>
         <li>{{ importResult.playersCreated }} joueur(s) créé(s), {{ importResult.playerMoves }} arrivée(s), {{ importResult.playerDepartures }} départ(s)</li>
+        <li>
+          {{ importResult.transfers }} transfert(s) au mercato
+          <router-link :to="{ path: '/mercato', query: { season: importResult.season } }">(voir le mercato)</router-link>
+        </li>
         <li v-for="w in importResult.warnings" :key="w" class="import-warning">{{ w }}</li>
       </ul>
     </div>

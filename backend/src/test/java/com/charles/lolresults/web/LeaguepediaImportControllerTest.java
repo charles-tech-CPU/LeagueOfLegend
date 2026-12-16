@@ -28,7 +28,7 @@ class LeaguepediaImportControllerTest {
     void importeUneSaison() throws Exception {
         when(importService.importSeason(2027))
                 .thenReturn(new LeaguepediaImportDto(
-                        2027, List.of("LEC 2027 Winter"), 1, 45, 0, 0, 0, 2, 7, 29, List.of()));
+                        2027, List.of("LEC 2027 Winter"), 1, 45, 0, 0, 0, 2, 7, 29, 12, List.of()));
 
         mockMvc.perform(post("/api/import/leaguepedia/2027"))
                 .andExpect(status().isOk())

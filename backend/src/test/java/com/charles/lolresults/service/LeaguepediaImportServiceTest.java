@@ -111,9 +111,66 @@ class LeaguepediaImportServiceTest {
     }
 
     @Test
+    void mercatoSuiviAvantLaSortieDuCalendrier() {
+        // Saison 2027 sans calendrier publie : le mercato suit les equipes de la LCK 2026.
+        when(client.query(eq("Tournaments"), anyString(), anyString()))
+                .thenReturn(List.of(row(
+                        "Name", "LCK 2026 Rounds 1-2",
+                        "OverviewPage", "LCK/2026 Season/Rounds 1-2",
+                        "League", "LoL Champions Korea",
+                        "Region", "Korea",
+                        "DateStart", "2026-04-01",
+                        "Year", "2026",
+                        "IsOfficial", "1",
+                        "IsQualifier", "0",
+                        "IsPlayoffs", "0")));
+        when(client.queryIn(
+                        eq("MatchSchedule"), eq("OverviewPage,Team1,Team2"), anyString(), anyCollection(), isNull()))
+                .thenReturn(
+                        List.of(row("OverviewPage", "LCK/2026 Season/Rounds 1-2", "Team1", "T1", "Team2", "Gen.G")));
+        when(client.queryIn(eq("RosterChanges"), anyString(), eq("Team"), anyCollection(), anyString()))
+                .thenReturn(List.of(row(
+                        "Player",
+                        "Faker",
+                        "Team",
+                        "T1",
+                        "Date_Sort",
+                        "2026-12-03 00:00:00",
+                        "Direction",
+                        "Leave",
+                        "Roles",
+                        "[Mid]")));
+        when(client.queryIn(eq("RosterChanges"), anyString(), eq("Player"), anyCollection(), anyString()))
+                .thenReturn(List.of(row(
+                        "Player",
+                        "Faker",
+                        "Team",
+                        "Dplus KIA",
+                        "Date_Sort",
+                        "2026-12-05 00:00:00",
+                        "Direction",
+                        "Join",
+                        "Roles",
+                        "[Mid]")));
+
+        SeasonPlan plan = service.plan(2027);
+
+        assertThat(plan.competitions()).isEmpty();
+        assertThat(plan.rosters()).isEmpty();
+        assertThat(plan.transfers()).hasSize(1);
+        SeasonPlan.TransferPlan t = plan.transfers().get(0);
+        assertThat(t.pseudo()).isEqualTo("Faker");
+        assertThat(t.fromTeam()).isEqualTo("T1");
+        assertThat(t.toTeam()).isEqualTo("Dplus KIA");
+        assertThat(t.date()).isEqualTo(LocalDate.of(2026, 12, 5));
+        assertThat(t.league()).isEqualTo("LCK");
+        assertThat(t.competition()).isNull();
+    }
+
+    @Test
     void saisonSansCalendrierPublie() {
         when(client.query(eq("Tournaments"), anyString(), anyString())).thenReturn(List.of());
-        LeaguepediaImportDto empty = new LeaguepediaImportDto(2027, List.of(), 0, 0, 0, 0, 0, 0, 0, 0, List.of());
+        LeaguepediaImportDto empty = new LeaguepediaImportDto(2027, List.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of());
         when(writer.apply(any(SeasonPlan.class), eq(LocalDate.of(2026, 12, 13))))
                 .thenReturn(empty);
 

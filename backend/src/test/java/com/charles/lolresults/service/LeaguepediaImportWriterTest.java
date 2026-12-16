@@ -15,6 +15,7 @@ import com.charles.lolresults.domain.CompetitionType;
 import com.charles.lolresults.domain.Match;
 import com.charles.lolresults.domain.MatchPhase;
 import com.charles.lolresults.domain.MatchStatus;
+import com.charles.lolresults.domain.MercatoTransfer;
 import com.charles.lolresults.domain.Player;
 import com.charles.lolresults.domain.PlayerStint;
 import com.charles.lolresults.domain.Position;
@@ -30,10 +31,12 @@ import com.charles.lolresults.leaguepedia.SeasonPlan.PlayerInfo;
 import com.charles.lolresults.leaguepedia.SeasonPlan.RosterEntry;
 import com.charles.lolresults.leaguepedia.SeasonPlan.StagePlan;
 import com.charles.lolresults.leaguepedia.SeasonPlan.TeamInfo;
+import com.charles.lolresults.leaguepedia.SeasonPlan.TransferPlan;
 import com.charles.lolresults.repository.CompetitionGroupRepository;
 import com.charles.lolresults.repository.CompetitionRepository;
 import com.charles.lolresults.repository.CompetitionStageRepository;
 import com.charles.lolresults.repository.MatchRepository;
+import com.charles.lolresults.repository.MercatoTransferRepository;
 import com.charles.lolresults.repository.PlayerRepository;
 import com.charles.lolresults.repository.PlayerStintRepository;
 import com.charles.lolresults.repository.TeamNameRepository;
@@ -85,6 +88,9 @@ class LeaguepediaImportWriterTest {
 
     @Mock
     private PlayerStintRepository stintRepository;
+
+    @Mock
+    private MercatoTransferRepository transferRepository;
 
     @InjectMocks
     private LeaguepediaImportWriter writer;
@@ -240,7 +246,7 @@ class LeaguepediaImportWriterTest {
                 "Fnatic", new TeamInfo("Fnatic", "FNC", "EMEA", Set.of()),
                 "Shifters", new TeamInfo("Shifters", "SHFT", "EMEA", Set.of("Rogue")),
                 "Natus Vincere", new TeamInfo("Natus Vincere", null, "EMEA", Set.of()));
-        return new SeasonPlan(2027, List.of(lec), infos, rosters, departures);
+        return new SeasonPlan(2027, List.of(lec), infos, rosters, departures, List.of());
     }
 
     @Test
@@ -385,5 +391,65 @@ class LeaguepediaImportWriterTest {
         assertThat(matches).isEmpty();
         assertThat(Objects.requireNonNull(competitions.get(0).getSourceKey())).isEqualTo("leaguepedia:autre");
         assertThat(report.competitions()).isEmpty();
+    }
+
+    @Test
+    void ecritLeMercatoEnRemplacantLesTransfertsImportesDeLaSaison() {
+        Player caps = player("Caps", g2, Position.MID, "leaguepedia:Caps", LocalDate.of(2018, 11, 1));
+        SeasonPlan base = plan(
+                List.of(match("m1", "G2 Esports", "Fnatic", LocalDate.of(2027, 1, 15), "Groupe A")),
+                List.of(),
+                List.of());
+        SeasonPlan plan = new SeasonPlan(
+                base.season(),
+                base.competitions(),
+                base.teams(),
+                base.rosters(),
+                base.departures(),
+                List.of(
+                        new TransferPlan(
+                                "leaguepedia:transfer:Caps|G2 Esports|Fnatic|2026-11-20",
+                                "Caps",
+                                "Caps",
+                                Position.MID,
+                                "G2 Esports",
+                                "Fnatic",
+                                LocalDate.of(2026, 11, 20),
+                                "LEC",
+                                KEY),
+                        new TransferPlan(
+                                "leaguepedia:transfer:Rookie||Fnatic|2026-12-01",
+                                "Rookie (Kim Min-su)",
+                                "Rookie",
+                                Position.TOP,
+                                "Fnatic Academy",
+                                "Fnatic",
+                                LocalDate.of(2026, 12, 1),
+                                "LEC",
+                                null)));
+        List<MercatoTransfer> saved = new ArrayList<>();
+        when(transferRepository.save(any(MercatoTransfer.class))).thenAnswer(i -> {
+            saved.add(i.getArgument(0));
+            return i.getArgument(0);
+        });
+
+        LeaguepediaImportDto report = writer.apply(plan, TODAY);
+
+        org.mockito.Mockito.verify(transferRepository).deleteImported(2027);
+        assertThat(report.transfers()).isEqualTo(2);
+        MercatoTransfer first = saved.get(0);
+        assertThat(first.getPlayer()).isSameAs(caps);
+        assertThat(first.getFromTeam()).isSameAs(g2);
+        assertThat(first.getToTeam()).isSameAs(fnc);
+        assertThat(first.getCompetition()).isNotNull();
+        assertThat(first.getCompetition().getSourceKey()).isEqualTo(KEY);
+        MercatoTransfer second = saved.get(1);
+        // Equipe et joueur absents de la base : seul le nom Leaguepedia est garde, rien n'est cree.
+        assertThat(second.getPlayer()).isNull();
+        assertThat(second.getPlayerName()).isEqualTo("Rookie");
+        assertThat(second.getFromTeam()).isNull();
+        assertThat(second.getFromTeamName()).isEqualTo("Fnatic Academy");
+        assertThat(second.getCompetition()).isNull();
+        assertThat(teams).extracting(Team::getName).doesNotContain("Fnatic Academy");
     }
 }

@@ -1,5 +1,6 @@
 package com.charles.lolresults.service;
 
+import com.charles.lolresults.domain.CompetitionType;
 import com.charles.lolresults.dto.LeaguepediaImportDto;
 import com.charles.lolresults.leaguepedia.LeaguepediaClient;
 import com.charles.lolresults.leaguepedia.LeaguepediaPlanner;
@@ -11,15 +12,21 @@ import com.charles.lolresults.leaguepedia.SeasonPlan.Departure;
 import com.charles.lolresults.leaguepedia.SeasonPlan.PlayerInfo;
 import com.charles.lolresults.leaguepedia.SeasonPlan.RosterEntry;
 import com.charles.lolresults.leaguepedia.SeasonPlan.TeamInfo;
+import com.charles.lolresults.leaguepedia.SeasonPlan.TransferPlan;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -29,7 +36,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Import d'une saison depuis Leaguepedia, declenche depuis l'appli : championnats et leur
- * calendrier, equipes (creees si besoin) et effectifs (nouveaux joueurs, transferts, departs).
+ * calendrier, equipes (creees si besoin), effectifs (nouveaux joueurs, transferts, departs) et
+ * mercato (transferts des equipes des ligues suivies, meme avant la sortie du calendrier).
  * Rejouable a volonte : seul ce qui manque est ajoute, les horaires des matchs pas encore
  * joues suivent Leaguepedia, et rien de ce qui a ete saisi (scores, manches...) n'est ecrase.
  *
@@ -42,6 +50,7 @@ public class LeaguepediaImportService {
     private static final String OVERVIEW_PAGE = "OverviewPage";
     private static final String ALL_NAME = "AllName";
     private static final String LANES = "('Top','Jungle','Mid','Bot','Support')";
+    private static final String ROSTER_CHANGE_FIELDS = "Player,Team,Date_Sort,Direction,Roles";
 
     private final LeaguepediaClient client;
     private final LeaguepediaImportWriter writer;
@@ -96,10 +105,37 @@ public class LeaguepediaImportService {
                         null);
         List<CompetitionPlan> competitions = LeaguepediaPlanner.buildCompetitions(season, drafts, matches);
         Set<String> teamNames = LeaguepediaPlanner.teamNames(competitions);
-        if (teamNames.isEmpty()) {
-            return new SeasonPlan(season, competitions, Map.of(), List.of(), List.of());
+        Map<String, String> tracked = mercatoTeams(season, tournaments, competitions);
+        if (teamNames.isEmpty() && tracked.isEmpty()) {
+            return new SeasonPlan(season, competitions, Map.of(), List.of(), List.of(), List.of());
         }
-        return rosters(season, competitions, teams(teamNames), pages);
+        return rosters(season, competitions, teams(teamNames), pages, tracked);
+    }
+
+    /**
+     * Equipes suivies par le mercato (nom Leaguepedia -> code de ligue) : celles des ligues
+     * regionales de la saison precedente, puis celles de la saison (qui l'emportent : promotion,
+     * changement de ligue). Le mercato se joue surtout avant la sortie des calendriers : sans la
+     * saison precedente, il serait vide pour la plupart des ligues.
+     */
+    private Map<String, String> mercatoTeams(
+            int season, List<Map<String, String>> tournaments, List<CompetitionPlan> competitions) {
+        Map<String, String> previousPages =
+                LeaguepediaPlanner.regionalPages(LeaguepediaPlanner.selectCompetitions(season - 1, tournaments));
+        Map<String, String> teams = new TreeMap<>();
+        if (!previousPages.isEmpty()) {
+            for (Map<String, String> m : client.queryIn(
+                    "MatchSchedule", "OverviewPage,Team1,Team2", OVERVIEW_PAGE, previousPages.keySet(), null)) {
+                String league = previousPages.get(m.get(OVERVIEW_PAGE));
+                for (String team : new String[] {m.get("Team1"), m.get("Team2")}) {
+                    if (league != null && team != null && !team.isBlank() && !"TBD".equalsIgnoreCase(team.trim())) {
+                        teams.put(team.trim(), league);
+                    }
+                }
+            }
+        }
+        teams.putAll(LeaguepediaPlanner.leagueTeams(competitions));
+        return teams;
     }
 
     private Map<String, TeamInfo> teams(Set<String> names) {
@@ -124,27 +160,53 @@ public class LeaguepediaImportService {
     }
 
     private SeasonPlan rosters(
-            int season, List<CompetitionPlan> competitions, Map<String, TeamInfo> teams, List<String> pages) {
+            int season,
+            List<CompetitionPlan> competitions,
+            Map<String, TeamInfo> teams,
+            List<String> pages,
+            Map<String, String> tracked) {
         Set<String> teamNames = teams.keySet();
-        List<Map<String, String>> registered =
-                client.queryIn("TournamentPlayers", "OverviewPage,Team,Link,Role", OVERVIEW_PAGE, pages, null);
+        List<Map<String, String>> registered = pages.isEmpty()
+                ? List.of()
+                : client.queryIn("TournamentPlayers", "OverviewPage,Team,Link,Role", OVERVIEW_PAGE, pages, null);
         List<Map<String, String>> players = client.queryIn(
                 "Players",
                 "OverviewPage,ID,Team,Role,NationalityPrimary,Country",
                 "Team",
                 teamNames,
                 "Role IN " + LANES);
-        List<Map<String, String>> changes = client.queryIn(
-                "RosterChanges",
-                "Player,Team,Date_Sort,Direction,Roles",
-                "Team",
-                teamNames,
-                "Date_Sort >= '" + (season - 1) + "-10-01'");
+        // Mouvements des equipes de la saison et de celles que suit le mercato, depuis l'intersaison.
+        LocalDate mercatoStart = LocalDate.of(season - 1, 10, 1);
+        LocalDate mercatoEnd = LocalDate.of(season, 9, 30);
+        Set<String> changeTeams = new TreeSet<>(teamNames);
+        changeTeams.addAll(tracked.keySet());
+        List<Map<String, String>> changes = changeTeams.isEmpty()
+                ? List.of()
+                : client.queryIn(
+                        "RosterChanges",
+                        ROSTER_CHANGE_FIELDS,
+                        "Team",
+                        changeTeams,
+                        "Date_Sort >= '" + mercatoStart + "'");
+        // L'autre equipe d'un transfert est souvent hors des ligues suivies (academie, 2e division...) :
+        // tous les mouvements des joueurs concernes, pour la retrouver.
+        Set<String> movers = new TreeSet<>();
+        changes.forEach(r -> movers.add(r.get("Player")));
+        movers.removeIf(l -> l == null || l.isBlank());
+        List<Map<String, String>> moverChanges = tracked.isEmpty() || movers.isEmpty()
+                ? List.of()
+                : client.queryIn(
+                        "RosterChanges",
+                        ROSTER_CHANGE_FIELDS,
+                        "Player",
+                        movers,
+                        "Date_Sort >= '" + mercatoStart + "' AND Date_Sort <= '" + mercatoEnd + "'");
 
         // Liens (pseudos, anciennes pages) -> page actuelle du joueur.
         Set<String> links = new TreeSet<>();
         registered.forEach(r -> links.add(r.get("Link")));
         changes.forEach(r -> links.add(r.get("Player")));
+        moverChanges.forEach(r -> links.add(r.get("Player")));
         links.removeIf(l -> l == null || l.isBlank());
         Map<String, String> exact = new HashMap<>();
         Map<String, Set<String>> folded = new HashMap<>();
@@ -208,7 +270,52 @@ public class LeaguepediaImportService {
         List<Departure> departures = rosters.leaves().stream()
                 .map(l -> new Departure(player.apply(l.page()), l.team(), l.date()))
                 .toList();
-        return new SeasonPlan(season, competitions, teams, entries, departures);
+
+        List<Map<String, String>> allChanges = new ArrayList<>(changes);
+        allChanges.addAll(moverChanges);
+        List<TransferPlan> transfers = transferPlans(
+                LeaguepediaPlanner.transfers(mercatoStart, mercatoEnd, tracked.keySet(), allChanges, pageOf),
+                tracked,
+                competitions,
+                player);
+        return new SeasonPlan(season, competitions, teams, entries, departures, transfers);
+    }
+
+    /**
+     * Ligue et competition de chaque transfert : celles de l'equipe rejointe si elle est suivie,
+     * sinon de l'equipe quittee. La competition est celle de la saison ou joue cette equipe
+     * (la premiere en date), nulle tant que son calendrier n'est pas publie.
+     */
+    private static List<TransferPlan> transferPlans(
+            List<LeaguepediaPlanner.Move> moves,
+            Map<String, String> tracked,
+            List<CompetitionPlan> competitions,
+            Function<String, PlayerInfo> player) {
+        Map<String, String> competitionOf = new HashMap<>();
+        competitions.stream()
+                .filter(c -> c.type() == CompetitionType.REGIONAL_LEAGUE)
+                .sorted(Comparator.comparing(CompetitionPlan::start, Comparator.nullsLast(Comparator.naturalOrder())))
+                .forEach(c -> LeaguepediaPlanner.teamNames(List.of(c))
+                        .forEach(t -> competitionOf.putIfAbsent(t, c.sourceKey())));
+        Map<String, TransferPlan> plans = new LinkedHashMap<>();
+        for (LeaguepediaPlanner.Move m : moves) {
+            String side = m.toTeam() != null && tracked.containsKey(m.toTeam()) ? m.toTeam() : m.fromTeam();
+            String key = LeaguepediaPlanner.SOURCE_PREFIX + "transfer:" + m.page() + "|"
+                    + Objects.toString(m.fromTeam(), "") + "|" + Objects.toString(m.toTeam(), "") + "|" + m.date();
+            plans.putIfAbsent(
+                    key,
+                    new TransferPlan(
+                            key,
+                            m.page(),
+                            player.apply(m.page()).pseudo(),
+                            m.position(),
+                            m.fromTeam(),
+                            m.toTeam(),
+                            m.date(),
+                            tracked.get(side),
+                            competitionOf.get(side)));
+        }
+        return new ArrayList<>(plans.values());
     }
 
     private static String blankToNull(String value) {

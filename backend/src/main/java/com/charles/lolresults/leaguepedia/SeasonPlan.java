@@ -14,14 +14,15 @@ import java.util.Set;
 
 /**
  * Ce qu'un import de saison Leaguepedia ecrit en base : competitions (phases, groupes, matchs
- * du calendrier), equipes et effectifs. Les equipes y sont designees par leur nom Leaguepedia.
+ * du calendrier), equipes, effectifs et transferts du mercato. Les equipes y sont designees par leur nom Leaguepedia.
  */
 public record SeasonPlan(
         int season,
         List<CompetitionPlan> competitions,
         Map<String, TeamInfo> teams,
         List<RosterEntry> rosters,
-        List<Departure> departures) {
+        List<Departure> departures,
+        List<TransferPlan> transfers) {
 
     public record CompetitionPlan(
             String sourceKey,
@@ -65,6 +66,22 @@ public record SeasonPlan(
 
     /** Un joueur parti de l'equipe le jour donne (sans equipe ensuite, sauf s'il apparait dans un effectif). */
     public record Departure(PlayerInfo player, String team, LocalDate date) {}
+
+    /**
+     * Transfert du mercato. fromTeam / toTeam : noms Leaguepedia (nul : sans equipe) ; league :
+     * code de la ligue suivie concernee ; competition : sourceKey de la competition de la saison
+     * concernee, nulle si son calendrier n'est pas encore publie.
+     */
+    public record TransferPlan(
+            String sourceKey,
+            String page,
+            String pseudo,
+            Position position,
+            String fromTeam,
+            String toTeam,
+            LocalDate date,
+            String league,
+            String competition) {}
 
     /** page : page Leaguepedia du joueur ; names : tous ses noms connus (anciens pseudos, redirections). */
     public record PlayerInfo(String page, String pseudo, String nationality, Set<String> names) {

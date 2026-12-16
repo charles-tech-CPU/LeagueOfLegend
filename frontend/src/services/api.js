@@ -149,5 +149,9 @@ export default {
   getStats: (params) => api.get('/stats', { params }).then(r => r.data),
 
   // Power ranking (Elo) d'une saison, recalcule cote backend a chaque appel
-  getPowerRanking: (season) => api.get('/power-ranking', { params: { season } }).then(r => r.data)
+  getPowerRanking: (season) => api.get('/power-ranking', { params: { season } }).then(r => r.data),
+
+  // Mercato : transferts des ligues suivies d'une saison (importes de Leaguepedia), du plus recent au plus ancien
+  getTransfers: (season) => api.get('/transfers', { params: { season } }).then(r => r.data),
+  getTransferSeasons: () => api.get('/transfers/seasons').then(r => r.data)
 }

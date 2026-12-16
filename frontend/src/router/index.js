@@ -9,6 +9,7 @@ import UpcomingMatchesView from '../views/UpcomingMatchesView.vue'
 import MatchDetailView from '../views/MatchDetailView.vue'
 import StatsView from '../views/StatsView.vue'
 import PowerRankingView from '../views/PowerRankingView.vue'
+import MercatoView from '../views/MercatoView.vue'
 
 const routes = [
   { path: '/', name: 'competitions', component: CompetitionsView },
@@ -20,7 +21,8 @@ const routes = [
   { path: '/upcoming', name: 'upcoming', component: UpcomingMatchesView },
   { path: '/matches/:id', name: 'match-detail', component: MatchDetailView, props: true },
   { path: '/stats', name: 'stats', component: StatsView },
-  { path: '/power-ranking', name: 'power-ranking', component: PowerRankingView }
+  { path: '/power-ranking', name: 'power-ranking', component: PowerRankingView },
+  { path: '/mercato', name: 'mercato', component: MercatoView }
 ]
 
 // Delai laisse a une page pour charger ses donnees avant de restaurer la position
