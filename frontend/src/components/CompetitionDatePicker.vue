@@ -25,6 +25,7 @@
       :required="required"
       @input="onInput"
     />
+    <span v-if="loadError" class="cdp-error" role="alert">{{ loadError }}</span>
   </span>
 </template>
 
@@ -52,6 +53,7 @@ const cache = new Map()
 
 const competitions = ref([])
 const choice = ref('')
+const loadError = ref('')
 
 const groups = computed(() => {
   const bySeason = new Map()
@@ -102,19 +104,31 @@ function onInput(event) {
 
 async function load(teamId) {
   choice.value = ''
+  loadError.value = ''
   if (!teamId) {
     competitions.value = []
     return
   }
-  if (!cache.has(teamId)) cache.set(teamId, api.getTeamCompetitions(teamId).catch(() => []))
-  const list = await cache.get(teamId)
-  if (teamId === props.teamId) competitions.value = list
+  if (!cache.has(teamId)) cache.set(teamId, api.getTeamCompetitions(teamId))
+  try {
+    const list = await cache.get(teamId)
+    if (teamId === props.teamId) competitions.value = list
+  } catch {
+    // Echec trace par l'intercepteur de l'API ; pas mis en cache, pour reessayer au prochain choix d'equipe.
+    cache.delete(teamId)
+    if (teamId !== props.teamId) return
+    competitions.value = []
+    loadError.value = 'Compétitions indisponibles : saisis la date à la main.'
+  }
 }
 
 watch(() => props.teamId, load, { immediate: true })
 </script>
 
 <style scoped>
+.cdp-error {
+  color: var(--loss);
+}
 .cdp {
   display: inline-flex;
   flex-wrap: wrap;

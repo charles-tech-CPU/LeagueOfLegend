@@ -72,6 +72,16 @@ class TeamControllerTest {
     }
 
     @Test
+    void unLogoAuTypeIllisibleEstServiEnBinaireGenerique() {
+        Team team = team();
+        team.setLogo(new byte[] {1});
+        team.setLogoContentType("pas un type");
+        when(teamRepository.findById(1L)).thenReturn(Optional.of(team));
+
+        assertThat(teamController.logo(1L).getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
+    }
+
+    @Test
     void findOneRenvoieLEquipe() {
         when(teamRepository.findById(1L)).thenReturn(Optional.of(team()));
 

@@ -17,6 +17,15 @@
     </router-link>
   </nav>
 
+  <LoadStatus
+    v-if="!loaded"
+    :loading="!loadError"
+    :error="loadError"
+    loading-text="Calcul du classement…"
+    @retry="retry"
+  />
+  <p v-if="refreshError" class="error" role="alert">{{ refreshError }} Classement affiché : celui de {{ updatedAt }}.</p>
+
   <fieldset v-if="rows.length" class="region-filter">
     <legend class="sr-only">Filtrer par région</legend>
     <button type="button" :class="{ active: region === null }" @click="region = null">Toutes les régions</button>
@@ -109,7 +118,7 @@
   <button v-if="filteredRows.length > COLLAPSED_ROWS" type="button" class="btn-secondary show-all" @click="expanded = !expanded">
     {{ expanded ? 'Réduire' : `Tout afficher (${filteredRows.length})` }}
   </button>
-  <p v-if="loaded && !rows.length" class="muted">Aucun match joué en {{ season }}.</p>
+  <p v-if="loaded && !rows.length" class="muted">{{ season ? `Aucun match joué en ${season}.` : 'Aucune saison disponible.' }}</p>
   <p v-else-if="loaded && !filteredRows.length" class="muted">Aucune équipe ne correspond à ces filtres.</p>
 
   <details class="method">
@@ -160,7 +169,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import api from '../services/api'
+import api, { errorMessage } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { onMatchChanged } from '../matchEvents'
 import TeamTag from '../components/TeamTag.vue'
 import RegionBadge from '../components/RegionBadge.vue'
@@ -184,6 +194,9 @@ const route = useRoute()
 const seasons = ref([])
 const rows = ref([])
 const loaded = ref(false)
+// Echec du premier chargement (rien a afficher) / d'une actualisation (l'ancien classement reste affiche)
+const loadError = ref('')
+const refreshError = ref('')
 const region = ref(null)
 const search = ref('')
 const expanded = ref(false)
@@ -223,14 +236,43 @@ const limitedRows = computed(() => (expanded.value ? filteredRows.value : filter
 let loading = null
 let flashTimer = null
 
+async function loadSeasons() {
+  try {
+    seasons.value = await api.getSeasons()
+  } catch (e) {
+    loadError.value = errorMessage(e, 'Impossible de charger les saisons.')
+    return false
+  }
+  if (!seasons.value.length) loaded.value = true
+  return true
+}
+
+function retry() {
+  loadError.value = ''
+  void (seasons.value.length ? load() : loadSeasons().then(ok => ok && load()))
+}
+
 async function load() {
   if (!season.value) return
   // Une seule requete a la fois ; la plus recente demande gagne
   const requested = season.value
   const request = api.getPowerRanking(requested)
   loading = request
-  const data = await request
+  let data
+  try {
+    data = await request
+  } catch (e) {
+    if (loading !== request || requested !== season.value) return
+    if (loaded.value) {
+      refreshError.value = errorMessage(e, 'Actualisation du classement impossible.')
+    } else {
+      loadError.value = errorMessage(e, 'Impossible de charger le power ranking.')
+    }
+    return
+  }
   if (loading !== request || requested !== season.value) return
+  loadError.value = ''
+  refreshError.value = ''
   const before = new Map(rows.value.map(r => [r.teamId, r.rank]))
   const sameSeason = rows.value.length && loaded.value
   rows.value = data
@@ -251,19 +293,25 @@ function highlightChanges(before, data) {
   }, 2500)
 }
 
+// Actualisation periodique : relance aussi le chargement des saisons s'il avait echoue
+function tick() {
+  if (seasons.value.length) void load()
+  else if (loadError.value) retry()
+}
+
 function onVisible() {
-  if (document.visibilityState === 'visible') void load()
+  if (document.visibilityState === 'visible') tick()
 }
 
 let unsubscribe = null
 let timer = null
 
 onMounted(async () => {
-  seasons.value = await api.getSeasons()
-  await load()
+  // Les actualisations s'abonnent meme si ce premier chargement echoue : elles le retenteront.
+  if (await loadSeasons()) await load()
   unsubscribe = onMatchChanged(load)
   timer = setInterval(() => {
-    if (document.visibilityState === 'visible') void load()
+    if (document.visibilityState === 'visible') tick()
   }, REFRESH_MS)
   document.addEventListener('visibilitychange', onVisible)
 })
@@ -277,6 +325,8 @@ onBeforeUnmount(() => {
 
 watch(season, () => {
   loaded.value = false
+  loadError.value = ''
+  refreshError.value = ''
   rows.value = []
   region.value = null
   expanded.value = false

@@ -9,6 +9,14 @@
     </label>
   </div>
 
+  <LoadStatus
+    :loading="!loaded && !loadError"
+    :error="loadError"
+    :empty="!players.length"
+    loading-text="Chargement des joueurs…"
+    empty-text="Aucun joueur pour l'instant. Ajoute-les depuis l'onglet Effectif de la fiche d'une équipe."
+    @retry="load"
+  >
   <table v-if="sortedPlayers.length">
     <thead>
       <tr>
@@ -85,8 +93,8 @@
       </template>
     </tbody>
   </table>
-  <p v-else-if="loaded && players.length" class="muted">Aucun joueur ne correspond à la recherche.</p>
-  <p v-else-if="loaded">Aucun joueur pour l'instant. Ajoute-les depuis l'onglet Effectif de la fiche d'une équipe.</p>
+  <p v-else class="muted">Aucun joueur ne correspond à la recherche.</p>
+  </LoadStatus>
 
   <h2>Ajouter un joueur sans équipe</h2>
   <p class="muted">
@@ -107,7 +115,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { useSort } from '../composables/useSort'
 import { POSITIONS, positionColor, positionIndex } from '../positions'
 import { countryName } from '../countries'
@@ -118,6 +127,7 @@ import TransferForm from '../components/TransferForm.vue'
 const players = ref([])
 const teams = ref([])
 const loaded = ref(false)
+const loadError = ref('')
 const error = ref('')
 
 const search = ref('')
@@ -153,20 +163,27 @@ const filteredPlayers = computed(() => {
 
 const sortedPlayers = computed(() => sortList(filteredPlayers.value))
 
-function apiError(e, fallback) {
-  return e.response?.data?.error ?? fallback
-}
+const apiError = errorMessage
 
 async function load() {
-  error.value = ''
+  loadError.value = ''
   try {
     const [p, t] = await Promise.all([api.getAllPlayers(), api.getTeams()])
     players.value = p
     teams.value = t
+    loaded.value = true
   } catch (e) {
-    error.value = apiError(e, 'Impossible de charger les joueurs.')
+    loadError.value = apiError(e, 'Impossible de charger les joueurs.')
   }
-  loaded.value = true
+}
+
+// Apres une modification reussie : un echec du rechargement est signale comme tel.
+async function reloadPlayers() {
+  try {
+    players.value = await api.getAllPlayers()
+  } catch (e) {
+    error.value = apiError(e, 'Modification enregistrée, mais la liste des joueurs n\'a pas pu être rechargée.')
+  }
 }
 
 function startEdit(player) {
@@ -187,10 +204,11 @@ async function saveEdit(player) {
   try {
     await api.updatePlayer(player.id, { ...editForm })
     editingId.value = null
-    players.value = await api.getAllPlayers()
   } catch (e) {
     error.value = apiError(e, 'Erreur lors de la modification du joueur.')
+    return
   }
+  await reloadPlayers()
 }
 
 function startTransfer(player) {
@@ -201,7 +219,8 @@ function startTransfer(player) {
 
 async function afterTransfer() {
   transferId.value = null
-  players.value = await api.getAllPlayers()
+  error.value = ''
+  await reloadPlayers()
 }
 
 function askDelete(player) {
@@ -215,10 +234,11 @@ async function removePlayer(player) {
   try {
     await api.deletePlayer(player.id)
     pendingDeleteId.value = null
-    players.value = await api.getAllPlayers()
   } catch (e) {
     error.value = apiError(e, 'Erreur lors de la suppression du joueur.')
+    return
   }
+  await reloadPlayers()
 }
 
 // Cree le joueur puis ouvre sa fiche, pour y ajouter son historique.

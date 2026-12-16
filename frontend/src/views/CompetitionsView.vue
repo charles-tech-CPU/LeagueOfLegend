@@ -50,6 +50,14 @@
     </router-link>
   </nav>
 
+  <LoadStatus
+    :loading="loading"
+    :error="loadError"
+    :empty="!competitions.length"
+    loading-text="Chargement des compétitions…"
+    :empty-text="season ? `Aucune compétition en ${season}.` : 'Aucune compétition pour l\'instant.'"
+    @retry="load"
+  >
   <template v-for="section in sections" :key="section.key">
     <h2 v-if="section.items.length">{{ section.label }}</h2>
     <div v-if="section.items.length" class="grid">
@@ -77,9 +85,7 @@
       </router-link>
     </div>
   </template>
-  <p v-if="loaded && !competitions.length" class="muted">
-    {{ season ? `Aucune compétition en ${season}.` : "Aucune compétition pour l'instant." }}
-  </p>
+  </LoadStatus>
 
   <h2>Ajouter une compétition</h2>
   <form class="inline" @submit.prevent="submit">
@@ -104,7 +110,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import api from '../services/api'
+import api, { errorMessage } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { leagueColor } from '../leagueColors'
 import { SPLITS, splitLabel } from '../formats'
 import { regionLabel } from '../regions'
@@ -114,7 +121,8 @@ const router = useRouter()
 
 const seasons = ref([])
 const competitions = ref([])
-const loaded = ref(false)
+const loading = ref(true)
+const loadError = ref('')
 const error = ref('')
 
 // Import Leaguepedia : a partir de novembre, la saison suivante est proposee (les calendriers sortent en hiver).
@@ -186,12 +194,28 @@ const form = reactive({
 })
 
 async function loadSeason() {
-  competitions.value = season.value ? await api.getCompetitionsBySeason(season.value) : []
-  loaded.value = true
+  loading.value = true
+  loadError.value = ''
+  try {
+    competitions.value = season.value ? await api.getCompetitionsBySeason(season.value) : []
+  } catch (e) {
+    competitions.value = []
+    loadError.value = errorMessage(e, 'Impossible de charger les compétitions.')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function load() {
-  seasons.value = await api.getSeasons()
+  loading.value = true
+  loadError.value = ''
+  try {
+    seasons.value = await api.getSeasons()
+  } catch (e) {
+    loadError.value = errorMessage(e, 'Impossible de charger les saisons.')
+    loading.value = false
+    return
+  }
   await loadSeason()
 }
 
@@ -201,7 +225,7 @@ async function submit() {
     const created = await api.createCompetition({ ...form })
     router.push(`/competitions/${created.id}?tab=format`)
   } catch (e) {
-    error.value = e.response?.data?.error ?? 'Erreur lors de la création.'
+    error.value = errorMessage(e, 'Erreur lors de la création.')
   }
 }
 
@@ -211,16 +235,22 @@ async function runImport() {
   importResult.value = null
   try {
     importResult.value = await api.importLeaguepediaSeason(importSeason.value)
-    seasons.value = await api.getSeasons()
-    if (season.value === importSeason.value) {
-      await loadSeason()
-    } else {
-      router.push({ query: { season: importSeason.value } })
-    }
   } catch (e) {
-    importError.value = e.response?.data?.error ?? "Erreur lors de l'import Leaguepedia."
+    importError.value = errorMessage(e, "Erreur lors de l'import Leaguepedia.")
+    return
   } finally {
     importing.value = false
+  }
+  // L'import a reussi : un echec du rechargement s'affiche dans la liste, pas comme un echec d'import.
+  if (season.value === importSeason.value) {
+    await load()
+  } else {
+    try {
+      seasons.value = await api.getSeasons()
+    } catch (e) {
+      loadError.value = errorMessage(e, 'Impossible de recharger les saisons.')
+    }
+    router.push({ query: { season: importSeason.value } })
   }
 }
 

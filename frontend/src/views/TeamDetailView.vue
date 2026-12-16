@@ -6,7 +6,7 @@
       <img v-if="team?.hasLogo" class="hero-logo" :src="teamLogoUrl(team.id)" :alt="team.code" />
       <div>
         <span v-if="team" class="code-badge">{{ team.code }}</span>
-        <h1>{{ team?.name ?? '...' }}</h1>
+        <h1>{{ team?.name ?? (loadError ? 'Équipe' : '…') }}</h1>
         <p v-if="team?.region" class="hero-sub"><RegionBadge :region="team.region" /></p>
         <p v-if="formerNames.length" class="hero-sub former">
           Anciennement {{ formerNames.map(n => n.name).join(', ') }}
@@ -25,6 +25,7 @@
     </div>
   </header>
 
+  <LoadStatus :loading="!loaded && !loadError" :error="loadError" loading-text="Chargement de l'équipe…" @retry="load">
   <div class="tabs" role="tablist">
     <button
       v-for="t in tabs"
@@ -149,13 +150,15 @@
       {{ existingPlayer.pseudo }} existe déjà : un passage chez {{ team?.code }} sera ajouté à son historique.
     </p>
   </section>
+  </LoadStatus>
 
   <p v-if="error" class="error">{{ error }}</p>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref, useId, watch } from 'vue'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { POSITIONS } from '../positions'
 import { fullDay } from '../format'
 import CountryFlag from '../components/CountryFlag.vue'
@@ -177,6 +180,7 @@ const activeTab = ref('roster')
 const team = ref(null)
 const players = ref([])
 const loaded = ref(false)
+const loadError = ref('')
 const error = ref('')
 
 // Saison affichee dans l'effectif (null = effectif actuel)
@@ -216,12 +220,12 @@ function namePeriod(n) {
   return `${from} → ${to}`
 }
 
-function apiError(e, fallback) {
-  return e.response?.data?.error ?? fallback
-}
+const apiError = errorMessage
 
 async function load() {
   error.value = ''
+  loadError.value = ''
+  loaded.value = false
   season.value = null
   try {
     const [t, p, n, s] = await Promise.all([
@@ -234,10 +238,10 @@ async function load() {
     team.value = t
     players.value = p
     seasons.value = s
+    loaded.value = true
   } catch (e) {
-    error.value = apiError(e, "Impossible de charger l'équipe.")
+    loadError.value = apiError(e, "Impossible de charger l'équipe.")
   }
-  loaded.value = true
 }
 
 async function loadPlayers() {
@@ -259,9 +263,14 @@ watch(season, async y => {
   }
 })
 
+// Liste de tous les joueurs, pour reconnaitre un ancien joueur deja connu (et ne pas le creer en double)
 watch(former, async on => {
   if (on && !allPlayers.value.length) {
-    allPlayers.value = await api.getAllPlayers()
+    try {
+      allPlayers.value = await api.getAllPlayers()
+    } catch (e) {
+      error.value = apiError(e, 'Impossible de vérifier si le joueur existe déjà : réessaie avant d\'ajouter un ancien joueur.')
+    }
   }
 })
 

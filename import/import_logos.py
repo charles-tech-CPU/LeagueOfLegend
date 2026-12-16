@@ -72,12 +72,19 @@ def thumbnails_of(images):
             params = {"action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url|mime",
                       "iiurlwidth": WIDTH, "titles": "|".join("File:" + name for name in group)}
             delay = 20
-            while True:
+            for attempt in range(1, lp.MAX_ATTEMPTS + 1):
                 status, _ = curl(API + "?" + urllib.parse.urlencode(params), target)
-                data = json.loads(target.read_text(encoding="utf-8")) if status == "200" else {}
+                try:
+                    data = json.loads(target.read_text(encoding="utf-8")) if status == "200" else {}
+                except (OSError, json.JSONDecodeError) as e:
+                    data = {"error": f"reponse illisible ({e})"}
                 if "query" in data:
                     break
-                print(f"  imageinfo : {status or data.get('error')}, attente {delay}s", file=sys.stderr)
+                problem = data.get("error") or f"HTTP {status or 'sans reponse'}"
+                if attempt == lp.MAX_ATTEMPTS:
+                    raise RuntimeError(f"imageinfo : {problem} apres {attempt} essais, fichiers {group[0]}...")
+                print(f"  imageinfo : {problem} (fichiers {group[0]}...), essai {attempt}/{lp.MAX_ATTEMPTS}, "
+                      f"attente {delay}s", file=sys.stderr)
                 time.sleep(delay)
                 delay = min(delay * 2, 300)
             titles = {n["to"]: n["from"] for n in data["query"].get("normalized", [])}

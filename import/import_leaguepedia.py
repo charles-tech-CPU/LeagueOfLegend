@@ -150,13 +150,21 @@ def cargo(tables, fields, where, order_by="", limit=500):
             params["order by"] = order_by
         url = EXPORT + "?" + urllib.parse.urlencode(params)
         delay = 20
-        while True:
+        for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-                data = json.load(urllib.request.urlopen(req, timeout=120))
+                with urllib.request.urlopen(req, timeout=120) as response:
+                    data = json.load(response)
                 break
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-                print(f"  erreur ({e}), nouvel essai dans {delay}s", file=sys.stderr)
+                context = f"tables={tables}, where={where}, offset={offset}"
+                # Requete refusee (champ inconnu...) : la relancer ne changera rien. 429 = limitation de debit.
+                if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429:
+                    raise RuntimeError(f"Leaguepedia refuse la requete (HTTP {e.code}) : {context}") from e
+                if attempt == MAX_ATTEMPTS:
+                    raise RuntimeError(f"Leaguepedia ne repond pas apres {MAX_ATTEMPTS} essais ({e}) : {context}") from e
+                print(f"  erreur ({e}) sur {context}, essai {attempt}/{MAX_ATTEMPTS}, "
+                      f"nouvel essai dans {delay}s", file=sys.stderr)
                 time.sleep(delay)
                 delay = min(delay * 2, 300)
         batch = [normalize(r) for r in data]
@@ -165,6 +173,11 @@ def cargo(tables, fields, where, order_by="", limit=500):
             return rows
         offset += limit
         time.sleep(2)
+
+
+# Essais par requete avant d'abandonner (attentes 20 s, 40 s, 80 s... plafonnees a 5 min) :
+# une panne durable arrete le script avec un message plutot que de boucler indefiniment.
+MAX_ATTEMPTS = 6
 
 
 def cached(name, fetch):

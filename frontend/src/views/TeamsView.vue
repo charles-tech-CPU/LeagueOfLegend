@@ -10,6 +10,14 @@
     />
   </div>
 
+  <LoadStatus
+    :loading="!loaded && !loadError"
+    :error="loadError"
+    :empty="!teams.length"
+    loading-text="Chargement des équipes…"
+    empty-text="Aucune équipe pour l'instant."
+    @retry="load"
+  >
   <table v-if="sortedTeams.length">
     <thead>
       <tr>
@@ -51,8 +59,8 @@
       </tr>
     </tbody>
   </table>
-  <p v-else-if="loaded && search.trim()" class="muted">Aucune équipe ne correspond à « {{ search.trim() }} ».</p>
-  <p v-else-if="loaded">Aucune équipe pour l'instant.</p>
+  <p v-else class="muted">Aucune équipe ne correspond à « {{ search.trim() }} ».</p>
+  </LoadStatus>
 
   <h2>Ajouter une équipe</h2>
   <form class="inline" @submit.prevent="submit">
@@ -66,13 +74,15 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { useSort } from '../composables/useSort'
 import { regionLabel } from '../regions'
 import RegionBadge from '../components/RegionBadge.vue'
 
 const teams = ref([])
 const loaded = ref(false)
+const loadError = ref('')
 const error = ref('')
 const form = reactive({ code: '', name: '', region: '' })
 
@@ -115,15 +125,21 @@ async function saveEdit(team) {
   try {
     await api.updateTeam(team.id, { ...editForm })
     editingId.value = null
-    await load()
   } catch (e) {
-    error.value = e.response?.data?.error ?? "Erreur lors de la modification."
+    error.value = errorMessage(e, 'Erreur lors de la modification.')
+    return
   }
+  await load()
 }
 
 async function load() {
-  teams.value = await api.getTeams()
-  loaded.value = true
+  loadError.value = ''
+  try {
+    teams.value = await api.getTeams()
+    loaded.value = true
+  } catch (e) {
+    loadError.value = errorMessage(e, 'Impossible de charger les équipes.')
+  }
 }
 
 async function submit() {
@@ -133,10 +149,11 @@ async function submit() {
     form.code = ''
     form.name = ''
     form.region = ''
-    await load()
   } catch (e) {
-    error.value = e.response?.data?.error ?? "Erreur lors de la création."
+    error.value = errorMessage(e, 'Erreur lors de la création.')
+    return
   }
+  await load()
 }
 
 onMounted(load)

@@ -16,23 +16,31 @@
     </router-link>
   </nav>
 
+  <p v-if="seasonsError" class="error" role="alert">{{ seasonsError }}</p>
+
   <StatsPanel :scope="scope" />
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import api from '../services/api'
+import api, { errorMessage } from '../services/api'
 import StatsPanel from '../components/StatsPanel.vue'
 
 const route = useRoute()
 const seasons = ref([])
+const seasonsError = ref('')
 
 const selectedSeason = computed(() => Number(route.query.season) || null)
 const scope = computed(() => (selectedSeason.value ? { season: selectedSeason.value } : {}))
 
 onMounted(async () => {
-  seasons.value = await api.getSeasons()
+  try {
+    seasons.value = await api.getSeasons()
+  } catch (e) {
+    // Les stats toutes saisons restent consultables, seul le choix de la saison manque.
+    seasonsError.value = errorMessage(e, 'Impossible de charger la liste des saisons.')
+  }
 })
 </script>
 

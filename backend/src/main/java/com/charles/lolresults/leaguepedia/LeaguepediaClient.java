@@ -116,12 +116,27 @@ public class LeaguepediaClient {
                 return parse(body);
             } catch (IOException e) {
                 if (attempt >= retryDelaysMs.length) {
+                    LOG.error(
+                            "Leaguepedia : abandon apres {} essais, tables={}, where={}, offset={} : {}",
+                            attempt + 1,
+                            tables,
+                            where,
+                            offset,
+                            e.getMessage());
                     throw new LeaguepediaUnavailableException("Leaguepedia ne repond pas (" + e.getMessage() + ")", e);
                 }
-                LOG.warn("Leaguepedia : {} ({}), nouvel essai", e.getMessage(), tables);
+                LOG.warn(
+                        "Leaguepedia : {} (tables={}, where={}, offset={}), essai {} sur {}",
+                        e.getMessage(),
+                        tables,
+                        where,
+                        offset,
+                        attempt + 1,
+                        retryDelaysMs.length + 1);
                 pause(retryDelaysMs[attempt]);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                LOG.warn("Leaguepedia : requete interrompue (tables={}, offset={})", tables, offset);
                 throw new LeaguepediaUnavailableException("Import interrompu", e);
             }
         }

@@ -6,6 +6,15 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:5432/lol_results
     username: ${DB_USER:lol_user}
     password: ${DB_PASSWORD:lol_password}
+    # Delais explicites : base arretee ou reseau coupe -> erreur 503 claire au bout de quelques
+    # secondes, plutot qu'une requete HTTP bloquee indefiniment.
+    hikari:
+      connection-timeout: 10000
+      validation-timeout: 5000
+      data-source-properties:
+        # Secondes (pilote PostgreSQL) : etablissement de la connexion, puis attente d'une reponse.
+        connectTimeout: 10
+        socketTimeout: 120
 
   jpa:
     hibernate:
@@ -22,6 +31,10 @@ spring:
 
 server:
   port: 8080
+  error:
+    # Jamais de trace ni de message interne dans les reponses d'erreur (voir ApiExceptionHandler).
+    include-stacktrace: never
+    include-message: never
 
 logging:
   level:

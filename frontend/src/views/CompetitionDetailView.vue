@@ -6,7 +6,7 @@
   <header class="hero" :style="{ '--league-color': leagueColor(competition?.code) }">
     <div class="hero-main">
       <span v-if="competition" class="league-badge">{{ competition.code }}</span>
-      <h1>{{ competition?.name ?? '...' }}</h1>
+      <h1>{{ competition?.name ?? (loadError ? 'Compétition' : '…') }}</h1>
       <p v-if="competition" class="hero-sub">
         {{ competition.type === 'REGIONAL_LEAGUE' ? 'Ligue régionale' : 'Événement international' }}
         <template v-if="competition.region"> · {{ regionLabel(competition.region) }}</template>
@@ -34,6 +34,7 @@
     </div>
   </header>
 
+  <LoadStatus :loading="!loaded && !loadError" :error="loadError" loading-text="Chargement de la compétition…" @retry="initialLoad">
   <div class="tabs" role="tablist">
     <button
       v-for="t in tabs"
@@ -79,7 +80,7 @@
   </section>
 
   <section v-if="activeTab === 'format' && competition" class="tab-panel">
-    <StageManager :competition="competition" :stages="stages" :teams="teams" @changed="load" />
+    <StageManager :competition="competition" :stages="stages" :teams="teams" @changed="refresh" />
   </section>
 
   <section v-if="activeTab === 'stats'" class="tab-panel">
@@ -216,6 +217,7 @@
       </div>
     </details>
   </section>
+  </LoadStatus>
 
   <p v-if="error" class="error">{{ error }}</p>
 </template>
@@ -223,7 +225,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import HeadToHeadTable from '../components/HeadToHeadTable.vue'
 import PlayoffBracket from '../components/PlayoffBracket.vue'
@@ -248,6 +251,7 @@ const matches = ref([])
 const groupedData = ref([])
 const teams = ref([])
 const loaded = ref(false)
+const loadError = ref('')
 const error = ref('')
 const edits = reactive({})
 const stages = ref([])
@@ -417,6 +421,16 @@ const standingsPanels = computed(() => {
   return panels
 })
 
+/** Recharge les donnees ; un echec s'affiche a la place du contenu, avec un bouton pour reessayer. */
+async function refresh() {
+  loadError.value = ''
+  try {
+    await load()
+  } catch (e) {
+    loadError.value = errorMessage(e, 'Impossible de charger la compétition.')
+  }
+}
+
 async function load() {
   const competitionId = Number(props.id)
   const [competitionData, matchList, teamList, stageList] = await Promise.all([
@@ -458,10 +472,11 @@ async function saveMatch(match) {
   error.value = ''
   try {
     await api.updateMatch(match.id, toMatchPayload(match, edits[match.id]))
-    await load()
   } catch (e) {
-    error.value = e.response?.data?.error ?? "Erreur lors de l'enregistrement du match."
+    error.value = errorMessage(e, "Erreur lors de l'enregistrement du match.")
+    return
   }
+  await refresh()
 }
 
 async function submitMatch() {
@@ -469,10 +484,11 @@ async function submitMatch() {
   try {
     await api.createMatch(toMatchPayload({ ...newMatch, competitionId: Number(props.id), groupId: null }, newMatch))
     Object.assign(newMatch, emptyNewMatch())
-    await load()
   } catch (e) {
-    error.value = e.response?.data?.error ?? "Erreur lors de la création du match."
+    error.value = errorMessage(e, 'Erreur lors de la création du match.')
+    return
   }
+  await refresh()
 }
 
 // L'onglet suit l'URL (?tab=calendar) sans ajouter d'entree a l'historique : en revenant
@@ -488,7 +504,10 @@ function selectTab(key) {
 // GSL) : on ouvre directement sur le bracket plutot que sur un onglet vide.
 async function initialLoad() {
   activeTab.value = 'standings'
-  await load()
+  loaded.value = false
+  loadError.value = ''
+  await refresh()
+  if (!loaded.value) return
   // ?tab=format a l'arrivee depuis la creation d'une competition ; sinon le bracket
   // s'il n'y a pas de classement a montrer.
   if (route.query.tab && tabs.value.some(t => t.key === route.query.tab)) {

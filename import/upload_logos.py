@@ -85,7 +85,7 @@ def main():
     urls = logos.thumbnails_of(list(images.values()))
     logos.download_all(urls)
 
-    sent, without_image, refused = 0, [], []
+    sent, without_image, refused, failed = 0, [], [], []
     for team in sorted(teams, key=lambda t: t["name"].lower()):
         page = page_of[team["id"]]
         if not page:
@@ -102,13 +102,26 @@ def main():
         if args.dry_run:
             print(f"  {team['code']:8} {team['name']} -> {page} ({image})")
         else:
-            upload(args.api, team["id"], data, content_type)
+            try:
+                upload(args.api, team["id"], data, content_type)
+            except urllib.error.HTTPError as e:
+                # Refus du backend (fichier trop gros...) : on le dit et on passe a l'equipe suivante.
+                detail = e.read().decode("utf-8", "replace")[:200]
+                print(f"  refuse : {team['code']} {team['name']} (id {team['id']}, {len(data)} octets, "
+                      f"{content_type}) : HTTP {e.code} {detail}", file=sys.stderr)
+                failed.append(team)
+                continue
+            except (urllib.error.URLError, TimeoutError) as e:
+                sys.exit(f"API injoignable pendant l'envoi du logo de {team['code']} (id {team['id']}) : "
+                         f"{getattr(e, 'reason', e)}. {sent} logos deja envoyes.")
         sent += 1
 
     verb = "a envoyer" if args.dry_run else "envoyes"
     print(f"{sent} logos {verb}, {len(refused)} telechargements refuses par le CDN (relancer le script plus "
           f"tard : le cache reprend ou il s'est arrete), {len(without_image)} equipes sans image sur "
           f"Leaguepedia, {len(unknown)} equipes introuvables sur Leaguepedia", file=sys.stderr)
+    if failed:
+        print(f"{len(failed)} logos refuses par le backend (details ci-dessus)", file=sys.stderr)
     for team in without_image:
         print(f"  sans image : {team['code']} {team['name']}", file=sys.stderr)
     for team in unknown:

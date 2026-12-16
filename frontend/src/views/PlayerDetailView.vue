@@ -10,7 +10,7 @@
         <span v-if="player" class="league-badge" :style="{ '--league-color': positionColor(player.position) }">
           {{ player.position }}
         </span>
-        <h1>{{ player?.pseudo ?? '...' }}</h1>
+        <h1>{{ player?.pseudo ?? (loadError ? 'Joueur' : '…') }}</h1>
         <p v-if="player" class="hero-sub">
           <template v-if="player.nationality">{{ countryName(player.nationality) }} · </template>
           <router-link v-if="player.teamId" :to="`/teams/${player.teamId}`">{{ player.teamName }}</router-link>
@@ -50,6 +50,7 @@
     </div>
   </header>
 
+  <LoadStatus :loading="!loaded && !loadError" :error="loadError" loading-text="Chargement du joueur…" @retry="load">
   <div v-if="player" class="toolbar">
     <div class="tabs" role="tablist">
       <button
@@ -239,13 +240,15 @@
       le départ celle de son dernier. Tu peux toujours corriger la date à la main.
     </p>
   </section>
+  </LoadStatus>
 
   <p v-if="error" class="error">{{ error }}</p>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { POSITIONS, positionColor } from '../positions'
 import { countryName, isKnownCountry } from '../countries'
 import { leagueColor } from '../leagueColors'
@@ -265,6 +268,7 @@ const stats = ref(null)
 const tab = ref('career')
 const teams = ref([])
 const loaded = ref(false)
+const loadError = ref('')
 const error = ref('')
 const transferring = ref(false)
 
@@ -285,9 +289,7 @@ const career = computed(() => {
   }
 })
 
-function apiError(e, fallback) {
-  return e.response?.data?.error ?? fallback
-}
+const apiError = errorMessage
 
 function period(stint) {
   const from = stint.startDate ? fullDay(stint.startDate) : 'Arrivée inconnue'
@@ -313,6 +315,8 @@ function opponent(stint, match) {
 
 async function load() {
   error.value = ''
+  loadError.value = ''
+  loaded.value = false
   try {
     const [p, s, t, st] = await Promise.all([
       api.getPlayer(props.id),
@@ -324,20 +328,26 @@ async function load() {
     stints.value = s
     teams.value = t
     stats.value = st
+    loaded.value = true
   } catch (e) {
-    error.value = apiError(e, 'Impossible de charger le joueur.')
+    loadError.value = apiError(e, 'Impossible de charger le joueur.')
   }
-  loaded.value = true
 }
 
+// Apres une modification reussie : un echec du rechargement est signale comme tel, pas comme un echec de la modification.
 async function reload() {
-  const [p, s] = await Promise.all([api.getPlayer(props.id), api.getPlayerStints(props.id)])
-  player.value = p
-  stints.value = s
+  try {
+    const [p, s] = await Promise.all([api.getPlayer(props.id), api.getPlayerStints(props.id)])
+    player.value = p
+    stints.value = s
+  } catch (e) {
+    error.value = apiError(e, "Modification enregistrée, mais la fiche n'a pas pu être rechargée.")
+  }
 }
 
 async function afterTransfer() {
   transferring.value = false
+  error.value = ''
   await reload()
 }
 
@@ -364,10 +374,11 @@ async function saveStint(stint) {
   try {
     await api.updateStint(stint.id, stintPayload(stintForm))
     editingId.value = null
-    await reload()
   } catch (e) {
     error.value = apiError(e, 'Erreur lors de la modification du passage.')
+    return
   }
+  await reload()
 }
 
 async function removeStint(stint) {
@@ -375,10 +386,11 @@ async function removeStint(stint) {
   try {
     await api.deleteStint(stint.id)
     pendingDeleteId.value = null
-    await reload()
   } catch (e) {
     error.value = apiError(e, 'Erreur lors de la suppression du passage.')
+    return
   }
+  await reload()
 }
 
 async function addStint() {
@@ -386,10 +398,11 @@ async function addStint() {
   try {
     await api.addStint(props.id, stintPayload(newStint))
     Object.assign(newStint, { teamId: null, position: null, startDate: '', endDate: '' })
-    await reload()
   } catch (e) {
     error.value = apiError(e, "Erreur lors de l'ajout du passage.")
+    return
   }
+  await reload()
 }
 
 onMounted(load)

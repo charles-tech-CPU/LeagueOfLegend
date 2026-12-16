@@ -139,7 +139,7 @@
 
 <script setup>
 import { computed, reactive, ref, useId, watch } from 'vue'
-import api from '../services/api'
+import api, { errorMessage } from '../services/api'
 import { localIsoDate } from '../format'
 import { BEST_OFS, SPLITS, STAGE_FORMATS, formatLabel } from '../formats'
 
@@ -189,7 +189,7 @@ async function saveCalendar() {
     calendarSaved.value = true
     emit('changed')
   } catch (e) {
-    error.value = e.response?.data?.error ?? "Erreur lors de l'enregistrement du calendrier."
+    error.value = errorMessage(e, "Erreur lors de l'enregistrement du calendrier.")
   }
 }
 
@@ -272,7 +272,7 @@ async function createStage() {
     groupCount.value = 1
     emit('changed')
   } catch (e) {
-    error.value = e.response?.data?.error ?? 'Erreur lors de la création de la phase.'
+    error.value = errorMessage(e, 'Erreur lors de la création de la phase.')
   }
 }
 
@@ -282,7 +282,7 @@ async function nextRound(stage) {
     await api.nextSwissRound(stage.id, swissDates[stage.id] || undefined)
     emit('changed')
   } catch (e) {
-    error.value = e.response?.data?.error ?? 'Erreur lors de la génération de la ronde.'
+    error.value = errorMessage(e, 'Erreur lors de la génération de la ronde.')
   }
 }
 
@@ -293,7 +293,7 @@ async function removeStage(stage) {
     pendingDeleteId.value = null
     emit('changed')
   } catch (e) {
-    error.value = e.response?.data?.error ?? 'Erreur lors de la suppression de la phase.'
+    error.value = errorMessage(e, 'Erreur lors de la suppression de la phase.')
   }
 }
 </script>

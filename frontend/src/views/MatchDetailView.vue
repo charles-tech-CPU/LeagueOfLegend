@@ -1,5 +1,5 @@
 <template>
-  <button v-if="match" type="button" class="back" @click="goBack">← {{ backLabel }}</button>
+  <button type="button" class="back" @click="goBack">← {{ backLabel }}</button>
 
   <header v-if="match" class="match-hero">
     <p class="meta">
@@ -25,6 +25,14 @@
     </div>
   </header>
 
+  <LoadStatus
+    v-if="!match"
+    :loading="!loadError"
+    :error="loadError"
+    loading-text="Chargement du match…"
+    @retry="load"
+  />
+  <p v-else-if="loadError" class="error" role="alert">{{ loadError }}</p>
   <p v-if="error" class="error">{{ error }}</p>
 
   <template v-if="loaded && match">
@@ -184,7 +192,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { POSITIONS } from '../positions'
 import { CHAMPIONS, championName } from '../champions'
 import { fullDay } from '../format'
@@ -201,6 +210,7 @@ const games = ref([])
 const seriesMvp = ref(null)
 const activeGame = ref(1)
 const loaded = ref(false)
+const loadError = ref('')
 const saving = ref(false)
 const error = ref('')
 const savedMessage = ref('')
@@ -216,7 +226,8 @@ const backLabel = computed(() => (cameFromApp ? 'Retour' : match.value?.competit
 /** Retour a la page precedente (meme onglet, meme position) ; a defaut, au calendrier de la competition. */
 function goBack() {
   if (cameFromApp) router.back()
-  else router.push({ path: `/competitions/${match.value.competitionId}`, query: { tab: 'calendar' } })
+  else if (match.value) router.push({ path: `/competitions/${match.value.competitionId}`, query: { tab: 'calendar' } })
+  else router.push('/')
 }
 
 function showGame(gameNumber) {
@@ -273,9 +284,7 @@ const seriesMvpOptions = computed(() => {
   return pool.map(option).sort((a, b) => a.label.localeCompare(b.label))
 })
 
-function apiError(e, fallback) {
-  return e.response?.data?.error ?? fallback
-}
+const apiError = errorMessage
 
 function hasLogo(teamId) {
   return teams.value.find(t => t.id === teamId)?.hasLogo ?? false
@@ -460,6 +469,7 @@ async function save() {
 }
 
 async function load() {
+  loadError.value = ''
   try {
     const [m, details, allTeams] = await Promise.all([
       api.getMatch(props.id),
@@ -480,10 +490,11 @@ async function load() {
       fillForm(details)
     }
   } catch (e) {
-    error.value = apiError(e, 'Impossible de charger le match')
-  } finally {
-    loaded.value = true
+    // Match charge mais effectifs ou details en echec : le match reste affiche, sans formulaire.
+    loadError.value = apiError(e, 'Impossible de charger le match.')
+    return
   }
+  loaded.value = true
 }
 
 onMounted(() => {

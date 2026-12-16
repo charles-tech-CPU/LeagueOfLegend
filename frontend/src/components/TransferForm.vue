@@ -37,7 +37,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import api from '../services/api'
+import api, { errorMessage } from '../services/api'
 import { localIsoDate } from '../format'
 import { POSITIONS } from '../positions'
 import CompetitionDatePicker from './CompetitionDatePicker.vue'
@@ -65,7 +65,7 @@ async function submit() {
     })
     emit('done')
   } catch (e) {
-    error.value = e.response?.data?.error ?? 'Erreur lors du transfert.'
+    error.value = errorMessage(e, 'Erreur lors du transfert.')
   }
 }
 </script>

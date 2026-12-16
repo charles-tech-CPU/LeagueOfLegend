@@ -17,7 +17,16 @@
     </div>
   </div>
 
-  <div class="table-scroll full-bleed">
+  <LoadStatus
+    v-if="!loaded"
+    :loading="!loadError"
+    :error="loadError"
+    loading-text="Chargement des matchs à venir…"
+    @retry="load"
+  />
+  <p v-else-if="loadError" class="error" role="alert">{{ loadError }}</p>
+
+  <div v-if="loaded" class="table-scroll full-bleed">
     <table v-if="sortedMatches.length">
       <thead>
         <tr>
@@ -58,7 +67,7 @@
         </template>
       </tbody>
     </table>
-    <p v-else-if="loaded" class="empty">Aucun match à venir : tout est joué 🎉</p>
+    <p v-else class="empty">Aucun match à venir : tout est joué 🎉</p>
   </div>
 
   <p v-if="error" class="error">{{ error }}</p>
@@ -66,7 +75,8 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import api from '../services/api'
+import api, { errorMessage } from '../services/api'
+import LoadStatus from '../components/LoadStatus.vue'
 import { leagueColor } from '../leagueColors'
 import { localIsoDate, longDay } from '../format'
 import { canSave, kickoff, toEditForm, toMatchPayload } from '../matchEdit'
@@ -76,6 +86,7 @@ import MatchEditCells from '../components/MatchEditCells.vue'
 const matches = ref([])
 const teams = ref([])
 const loaded = ref(false)
+const loadError = ref('')
 const error = ref('')
 const edits = reactive({})
 
@@ -116,11 +127,19 @@ const dayHeaders = computed(() => {
 })
 
 async function load() {
-  const [matchList, teamList] = await Promise.all([
-    // Depuis le 1er janvier : les tournois historiques (matchs sans score) restent dans leur page.
-    api.getScheduledMatches(`${new Date().getFullYear()}-01-01`),
-    api.getTeams()
-  ])
+  loadError.value = ''
+  let matchList, teamList
+  try {
+    ;[matchList, teamList] = await Promise.all([
+      // Depuis le 1er janvier : les tournois historiques (matchs sans score) restent dans leur page.
+      api.getScheduledMatches(`${new Date().getFullYear()}-01-01`),
+      api.getTeams()
+    ])
+  } catch (e) {
+    // Si une liste etait deja affichee, elle reste visible (avec le message) : rien n'est perdu.
+    loadError.value = errorMessage(e, 'Impossible de charger les matchs à venir.')
+    return
+  }
   matches.value = matchList
   teams.value = teamList
 
@@ -135,10 +154,11 @@ async function saveMatch(match) {
   error.value = ''
   try {
     await api.updateMatch(match.id, toMatchPayload(match, edits[match.id]))
-    await load()
   } catch (e) {
-    error.value = e.response?.data?.error ?? "Erreur lors de l'enregistrement du match."
+    error.value = errorMessage(e, "Erreur lors de l'enregistrement du match.")
+    return
   }
+  await load()
 }
 
 onMounted(load)

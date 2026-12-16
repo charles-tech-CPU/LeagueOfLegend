@@ -1,10 +1,12 @@
 <template>
-  <div v-if="loaded && !hasData" class="muted">
-    Aucune statistique disponible : aucun détail de match (champions, bans, MVP) n'a
-    encore été saisi dans ce périmètre.
-  </div>
-
-  <template v-else-if="loaded">
+  <LoadStatus
+    :loading="!loaded && !loadError"
+    :error="loadError"
+    :empty="!hasData"
+    loading-text="Chargement des statistiques…"
+    empty-text="Aucune statistique disponible : aucun détail de match (champions, bans, MVP) n'a encore été saisi dans ce périmètre."
+    @retry="load"
+  >
     <div v-if="stats.summary" class="summary">
       <div class="tile">
         <span class="tile-value">{{ stats.summary.games }}</span>
@@ -364,13 +366,14 @@
       </section>
 
     </div>
-  </template>
+  </LoadStatus>
 </template>
 
 <script setup>
 import { computed, h, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import api, { teamLogoUrl } from '../services/api'
+import api, { errorMessage, teamLogoUrl } from '../services/api'
+import LoadStatus from './LoadStatus.vue'
 import { championIconUrl } from '../champions'
 import { POSITIONS, positionColor } from '../positions'
 import { averageKda, kdaRatio, percent, ratioClass, winRate } from '../statsFormat'
@@ -392,6 +395,7 @@ const stats = ref({
   bans: { teams: [], players: [] }
 })
 const loaded = ref(false)
+const loadError = ref('')
 // Poste filtre (null = tous)
 const position = ref(null)
 
@@ -560,10 +564,22 @@ const PlayerCell = (cellProps) => {
 }
 PlayerCell.props = ['player']
 
+// Numero du dernier chargement lance : une reponse arrivee apres un changement de perimetre est ignoree.
+let lastRequest = 0
+
 async function load() {
+  const request = ++lastRequest
   loaded.value = false
-  stats.value = await api.getStats(props.scope)
-  loaded.value = true
+  loadError.value = ''
+  try {
+    const data = await api.getStats(props.scope)
+    if (request !== lastRequest) return
+    stats.value = data
+    loaded.value = true
+  } catch (e) {
+    if (request !== lastRequest) return
+    loadError.value = errorMessage(e, 'Impossible de charger les statistiques.')
+  }
 }
 
 watch(() => props.scope, load, { immediate: true, deep: true })
