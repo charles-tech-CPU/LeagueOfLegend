@@ -11,6 +11,8 @@ public interface MercatoTransferRepository extends JpaRepository<MercatoTransfer
 
     List<MercatoTransfer> findBySeason(Integer season);
 
+    long countByCompetitionId(Long competitionId);
+
     /** Saisons ayant des transferts, de la plus recente a la plus ancienne. */
     @Query("select distinct t.season from MercatoTransfer t order by t.season desc")
     List<Integer> findSeasons();

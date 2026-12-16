@@ -7,15 +7,19 @@ import com.charles.lolresults.dto.CompetitionDto;
 import com.charles.lolresults.dto.SeasonDto;
 import com.charles.lolresults.dto.TeamCompetitionDto;
 import com.charles.lolresults.repository.CompetitionRepository;
+import com.charles.lolresults.repository.CompetitionStageRepository;
 import com.charles.lolresults.repository.MatchRepository;
+import com.charles.lolresults.repository.MercatoTransferRepository;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -30,10 +34,18 @@ public class CompetitionController {
 
     private final CompetitionRepository competitionRepository;
     private final MatchRepository matchRepository;
+    private final CompetitionStageRepository stageRepository;
+    private final MercatoTransferRepository transferRepository;
 
-    public CompetitionController(CompetitionRepository competitionRepository, MatchRepository matchRepository) {
+    public CompetitionController(
+            CompetitionRepository competitionRepository,
+            MatchRepository matchRepository,
+            CompetitionStageRepository stageRepository,
+            MercatoTransferRepository transferRepository) {
         this.competitionRepository = competitionRepository;
         this.matchRepository = matchRepository;
+        this.stageRepository = stageRepository;
+        this.transferRepository = transferRepository;
     }
 
     /**
@@ -115,10 +127,44 @@ public class CompetitionController {
         return CompetitionDto.from(competitionRepository.save(competition));
     }
 
+    /**
+     * Supprime une competition vide (creee par erreur...). En base, ses matchs (et leurs games,
+     * stats, bans), ses phases et ses groupes partiraient en cascade, et ses transferts du mercato
+     * perdraient leur lien : la suppression est donc refusee (409) tant que quoi que ce soit y est
+     * rattache. Les classements et statistiques sont calcules a partir des matchs : aucun match,
+     * aucun classement. Les groupes sans match (restes d'une phase supprimee, invisibles dans
+     * l'appli) ne bloquent pas : ils partent avec la competition.
+     */
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void delete(@PathVariable Long id) {
-        competitionRepository.deleteById(id);
+        Competition competition = findCompetition(id);
+        List<String> blockers = new ArrayList<>();
+        addBlocker(blockers, matchRepository.countByCompetitionId(id), "match", "matchs");
+        addBlocker(blockers, stageRepository.countByCompetitionId(id), "phase", "phases");
+        addBlocker(
+                blockers, transferRepository.countByCompetitionId(id), "transfert du mercato", "transferts du mercato");
+        if (!blockers.isEmpty()) {
+            throw new IllegalStateException("Suppression impossible : la competition " + competition.getName()
+                    + " contient encore " + enumerate(blockers)
+                    + ". Seule une competition sans aucun contenu peut etre supprimee.");
+        }
+        competitionRepository.delete(competition);
+    }
+
+    /** "a", "a et b", "a, b et c". */
+    private static String enumerate(List<String> items) {
+        if (items.size() == 1) {
+            return items.get(0);
+        }
+        return String.join(", ", items.subList(0, items.size() - 1)) + " et " + items.get(items.size() - 1);
+    }
+
+    private static void addBlocker(List<String> blockers, long count, String singular, String plural) {
+        if (count > 0) {
+            blockers.add(count + " " + (count == 1 ? singular : plural));
+        }
     }
 
     private static void applyCalendar(Competition competition, CompetitionCreateDto dto) {

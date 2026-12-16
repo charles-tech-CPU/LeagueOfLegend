@@ -81,6 +81,8 @@ export default {
   getTeamCompetitions: (teamId) => api.get(`/competitions/played-by/${teamId}`).then(r => r.data),
   createCompetition: (payload) => api.post('/competitions', payload).then(r => r.data),
   updateCompetition: (id, payload) => api.put(`/competitions/${id}`, payload).then(r => r.data),
+  // Refusee (409, message explicite) si la competition contient encore des matchs, phases ou transferts
+  deleteCompetition: (id) => api.delete(`/competitions/${id}`),
   // Importe depuis Leaguepedia les championnats d'une saison (calendrier), les equipes et les effectifs
   importLeaguepediaSeason: (season) => api.post(`/import/leaguepedia/${season}`, null, { timeout: IMPORT_TIMEOUT_MS }).then(r => r.data),
 

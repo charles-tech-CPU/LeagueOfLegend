@@ -5,7 +5,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.charles.lolresults.repository.CompetitionRepository;
+import com.charles.lolresults.repository.CompetitionStageRepository;
 import com.charles.lolresults.repository.MatchRepository;
+import com.charles.lolresults.repository.MercatoTransferRepository;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +29,12 @@ class CorsAllowedOriginsListTest {
 
     @MockBean
     private MatchRepository matchRepository;
+
+    @MockBean
+    private CompetitionStageRepository stageRepository;
+
+    @MockBean
+    private MercatoTransferRepository transferRepository;
 
     @ParameterizedTest
     @ValueSource(

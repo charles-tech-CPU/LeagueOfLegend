@@ -80,7 +80,13 @@
   </section>
 
   <section v-if="activeTab === 'format' && competition" class="tab-panel">
-    <StageManager :competition="competition" :stages="stages" :teams="teams" @changed="refresh" />
+    <StageManager
+      :competition="competition"
+      :stages="stages"
+      :teams="teams"
+      @changed="refresh"
+      @deleted="onCompetitionDeleted"
+    />
   </section>
 
   <section v-if="activeTab === 'stats'" class="tab-panel">
@@ -498,6 +504,11 @@ const router = useRouter()
 function selectTab(key) {
   activeTab.value = key
   router.replace({ query: { ...route.query, tab: key } })
+}
+
+// Competition supprimee (vide) : retour a la liste de sa saison, sans pouvoir revenir sur une fiche disparue.
+function onCompetitionDeleted(deleted) {
+  router.replace({ path: '/', query: { season: deleted.season } })
 }
 
 // Competition sans classement (ex: EMEA Masters LCQ, uniquement des groupes

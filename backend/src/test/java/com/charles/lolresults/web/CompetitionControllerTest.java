@@ -1,7 +1,9 @@
 package com.charles.lolresults.web;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -18,7 +20,9 @@ import com.charles.lolresults.domain.CompetitionSplit;
 import com.charles.lolresults.domain.CompetitionType;
 import com.charles.lolresults.domain.MatchStatus;
 import com.charles.lolresults.repository.CompetitionRepository;
+import com.charles.lolresults.repository.CompetitionStageRepository;
 import com.charles.lolresults.repository.MatchRepository;
+import com.charles.lolresults.repository.MercatoTransferRepository;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -39,6 +43,12 @@ class CompetitionControllerTest {
 
     @MockBean
     private MatchRepository matchRepository;
+
+    @MockBean
+    private CompetitionStageRepository stageRepository;
+
+    @MockBean
+    private MercatoTransferRepository transferRepository;
 
     @Test
     void listeTrieeParSaisonDecroissantePuisCode() throws Exception {
@@ -168,10 +178,78 @@ class CompetitionControllerTest {
     }
 
     @Test
-    void deleteSupprimeLaCompetition() throws Exception {
+    void uneCompetitionVideEstSupprimee() throws Exception {
+        Competition lec = competition(1L, "LEC", 2026);
+        when(competitionRepository.findById(1L)).thenReturn(Optional.of(lec));
+
         mockMvc.perform(delete("/api/competitions/1")).andExpect(status().isNoContent());
 
-        verify(competitionRepository).deleteById(1L);
+        verify(competitionRepository).delete(lec);
+    }
+
+    @Test
+    void uneCompetitionAvecDesMatchsNEstPasSupprimee() throws Exception {
+        Competition lec = competition(1L, "LEC", 2026);
+        when(competitionRepository.findById(1L)).thenReturn(Optional.of(lec));
+        when(matchRepository.countByCompetitionId(1L)).thenReturn(12L);
+
+        mockMvc.perform(delete("/api/competitions/1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error")
+                        .value("Suppression impossible : la competition LEC 2026 contient encore 12 matchs. "
+                                + "Seule une competition sans aucun contenu peut etre supprimee."));
+
+        verify(competitionRepository, never()).delete(any());
+    }
+
+    @Test
+    void leRefusDetailleTousLesContenusQuiBloquent() throws Exception {
+        when(competitionRepository.findById(1L)).thenReturn(Optional.of(competition(1L, "LEC", 2026)));
+        when(matchRepository.countByCompetitionId(1L)).thenReturn(1L);
+        when(stageRepository.countByCompetitionId(1L)).thenReturn(2L);
+        when(transferRepository.countByCompetitionId(1L)).thenReturn(3L);
+
+        mockMvc.perform(delete("/api/competitions/1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error")
+                        .value(containsString("contient encore 1 match, 2 phases et 3 transferts du mercato.")));
+
+        verify(competitionRepository, never()).delete(any());
+    }
+
+    @Test
+    void uneCompetitionAvecUneSeulePhaseSansMatchNEstPasSupprimee() throws Exception {
+        when(competitionRepository.findById(1L)).thenReturn(Optional.of(competition(1L, "LEC", 2026)));
+        when(stageRepository.countByCompetitionId(1L)).thenReturn(1L);
+
+        mockMvc.perform(delete("/api/competitions/1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(containsString("contient encore 1 phase.")));
+
+        verify(competitionRepository, never()).delete(any());
+    }
+
+    @Test
+    void uneCompetitionLieeAuMercatoNEstPasSupprimee() throws Exception {
+        when(competitionRepository.findById(1L)).thenReturn(Optional.of(competition(1L, "LEC", 2026)));
+        when(transferRepository.countByCompetitionId(1L)).thenReturn(4L);
+
+        mockMvc.perform(delete("/api/competitions/1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(containsString("contient encore 4 transferts du mercato.")));
+
+        verify(competitionRepository, never()).delete(any());
+    }
+
+    @Test
+    void supprimerUneCompetitionInconnueRenvoie404() throws Exception {
+        when(competitionRepository.findById(99L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(delete("/api/competitions/99"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("Competition introuvable : 99"));
+
+        verify(competitionRepository, never()).delete(any());
     }
 
     @Test

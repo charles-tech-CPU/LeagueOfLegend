@@ -134,6 +134,24 @@
     </form>
 
     <p v-if="error" class="error">{{ error }}</p>
+
+    <section class="danger-card">
+      <h3>Supprimer la compétition</h3>
+      <p class="muted">
+        Réservé à une compétition créée par erreur : la suppression n'est acceptée que si elle est
+        totalement vide (aucun match, aucune phase, aucun transfert du mercato rattaché).
+      </p>
+      <div class="danger-actions">
+        <template v-if="confirmingDelete">
+          <button type="button" class="btn-danger" :disabled="deleting" @click="removeCompetition">
+            Confirmer : supprimer définitivement {{ competition.name }}
+          </button>
+          <button type="button" class="btn-secondary" :disabled="deleting" @click="confirmingDelete = false">Annuler</button>
+        </template>
+        <button v-else type="button" class="btn-secondary" @click="askDelete">Supprimer la compétition…</button>
+      </div>
+      <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
+    </section>
   </div>
 </template>
 
@@ -148,7 +166,7 @@ const props = defineProps({
   stages: { type: Array, required: true },
   teams: { type: Array, required: true }
 })
-const emit = defineEmits(['changed'])
+const emit = defineEmits(['changed', 'deleted'])
 
 const uid = useId()
 const error = ref('')
@@ -190,6 +208,33 @@ async function saveCalendar() {
     emit('changed')
   } catch (e) {
     error.value = errorMessage(e, "Erreur lors de l'enregistrement du calendrier.")
+  }
+}
+
+// ---------- Suppression de la competition ----------
+
+// Le serveur refuse (409) toute competition qui n'est pas vide, en disant ce qui bloque :
+// son message est affiche tel quel.
+const confirmingDelete = ref(false)
+const deleting = ref(false)
+const deleteError = ref('')
+
+function askDelete() {
+  deleteError.value = ''
+  confirmingDelete.value = true
+}
+
+async function removeCompetition() {
+  deleteError.value = ''
+  deleting.value = true
+  try {
+    await api.deleteCompetition(props.competition.id)
+    emit('deleted', props.competition)
+  } catch (e) {
+    deleteError.value = errorMessage(e, 'Erreur lors de la suppression de la compétition.')
+  } finally {
+    deleting.value = false
+    confirmingDelete.value = false
   }
 }
 
@@ -321,6 +366,25 @@ h3 {
 }
 .calendar-card h3 {
   margin-bottom: 12px;
+}
+.danger-card {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.danger-card h3,
+.danger-card p {
+  margin: 0;
+}
+.danger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 .calendar-form,
 .row {

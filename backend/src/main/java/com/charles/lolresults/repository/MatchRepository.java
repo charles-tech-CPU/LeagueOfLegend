@@ -23,6 +23,8 @@ public interface MatchRepository extends JpaRepository<Match, Long> {
 
     List<Match> findByStageId(Long stageId);
 
+    long countByCompetitionId(Long competitionId);
+
     Optional<Match> findBySourceKey(String sourceKey);
 
     /** Matchs d'une saison, toutes competitions confondues (pour le MVP de serie dans l'onglet Stats). */
