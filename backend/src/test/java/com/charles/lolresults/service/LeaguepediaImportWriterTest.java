@@ -123,8 +123,16 @@ class LeaguepediaImportWriterTest {
                 .thenAnswer(i -> teamNames.stream()
                         .filter(n -> n.getTeam().getId().equals(i.getArgument(0)))
                         .toList());
-        when(teamNameRepository.save(any(TeamName.class)))
-                .thenAnswer(i -> store(teamNames, i.getArgument(0, TeamName.class), TeamName::getId, TeamName::setId));
+        when(teamNameRepository.save(any(TeamName.class))).thenAnswer(i -> {
+            TeamName n = i.getArgument(0, TeamName.class);
+            // Comme la contrainte uq_team_name_history (equipe, nom) en base
+            if (n.getId() == null && teamNames.stream().anyMatch(o -> o.getTeam() == n.getTeam()
+                    && o.getName().equals(n.getName()))) {
+                throw new org.springframework.dao.DataIntegrityViolationException(
+                        "uq_team_name_history : " + n.getName());
+            }
+            return store(teamNames, n, TeamName::getId, TeamName::setId);
+        });
 
         when(competitionRepository.findBySourceKey(anyString()))
                 .thenAnswer(i -> competitions.stream()
@@ -451,5 +459,60 @@ class LeaguepediaImportWriterTest {
         assertThat(second.getFromTeamName()).isEqualTo("Fnatic Academy");
         assertThat(second.getCompetition()).isNull();
         assertThat(teams).extracting(Team::getName).doesNotContain("Fnatic Academy");
+    }
+
+    private TeamName history(Team team, String name, LocalDate from, LocalDate to) {
+        TeamName n = new TeamName();
+        n.setId(ids.incrementAndGet());
+        n.setTeam(team);
+        n.setName(name);
+        n.setValidFrom(from);
+        n.setValidTo(to);
+        teamNames.add(n);
+        return n;
+    }
+
+    private SeasonPlan teamsOnly(TeamInfo... infos) {
+        Map<String, TeamInfo> byName = new java.util.HashMap<>();
+        for (TeamInfo i : infos) {
+            byName.put(i.name(), i);
+        }
+        return new SeasonPlan(2027, List.of(), byName, List.of(), List.of(), List.of());
+    }
+
+    /** Cas reel (Keyd, CBLOL 2027) : retour a un nom deja porte, deux noms encore ouverts. */
+    @Test
+    void renommageVersUnAncienNomNeLeReinserePasDansLHistorique() {
+        Team keyd = team("VKS", "Vivo Keyd Stars");
+        history(keyd, "Keyd Team", null, LocalDate.of(2014, 2, 10));
+        TeamName vks = history(keyd, "Vivo Keyd Stars", null, null);
+        TeamName keydStars = history(keyd, "Keyd Stars", LocalDate.of(2014, 2, 11), LocalDate.of(2017, 10, 10));
+        TeamName vivoKeyd = history(keyd, "Vivo Keyd", LocalDate.of(2017, 10, 11), null);
+
+        LeaguepediaImportDto report = writer.apply(
+                teamsOnly(new TeamInfo("Keyd Stars", "KEYD", "Brazil", Set.of("Vivo Keyd Stars", "VKS"))), TODAY);
+
+        assertThat(report.teamsRenamed()).isEqualTo(1);
+        assertThat(keyd.getName()).isEqualTo("Keyd Stars");
+        assertThat(teamNames).filteredOn(n -> n.getTeam() == keyd).hasSize(4);
+        assertThat(vks.getValidTo()).isEqualTo(TODAY.minusDays(1));
+        assertThat(vivoKeyd.getValidTo()).isEqualTo(TODAY.minusDays(1));
+        assertThat(keydStars.getValidTo()).isEqualTo(LocalDate.of(2017, 10, 10));
+    }
+
+    /** Cas reel (LOS, CBLOL 2027) : le nouveau nom est deja le nom actuel de l'historique. */
+    @Test
+    void renommageVersLeNomActuelDeLHistoriqueLeLaisseOuvert() {
+        Team los = team("LOS", "LOS");
+        history(los, "Los Grandes", LocalDate.of(2022, 11, 30), LocalDate.of(2023, 6, 5));
+        TeamName current = history(los, "LØS", LocalDate.of(2023, 6, 6), null);
+
+        LeaguepediaImportDto report =
+                writer.apply(teamsOnly(new TeamInfo("LØS", "LOS", "Brazil", Set.of("LOS", "Los Grandes"))), TODAY);
+
+        assertThat(report.teamsRenamed()).isEqualTo(1);
+        assertThat(los.getName()).isEqualTo("LØS");
+        assertThat(teamNames).filteredOn(n -> n.getTeam() == los).hasSize(2);
+        assertThat(current.getValidTo()).isNull();
     }
 }

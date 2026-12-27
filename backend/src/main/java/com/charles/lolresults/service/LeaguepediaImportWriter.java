@@ -174,23 +174,39 @@ public class LeaguepediaImportWriter {
         return resolved;
     }
 
+    /**
+     * Renomme l'equipe et tient son historique a jour. L'historique n'a qu'une ligne par nom
+     * (contrainte unique equipe + nom) : un nom deja porte (retour a un ancien nom, ex: Vivo Keyd
+     * Stars -> Keyd Stars) ou deja note comme nom actuel (ex: LOS -> LØS) n'est jamais reinsere,
+     * sinon toute la transaction de l'import echouerait.
+     */
     private Team rename(Team team, TeamInfo info, LocalDate today, Report report) {
         String oldName = team.getName();
         String newName = LeaguepediaPlanner.truncate(info.name(), 100);
+        LocalDate lastDay = today.minusDays(1);
         List<TeamName> history = teamNameRepository.findByTeamId(team.getId());
-        Optional<TeamName> current =
-                history.stream().filter(h -> h.getValidTo() == null).findFirst();
-        if (current.isPresent()) {
-            current.get().setValidTo(today.minusDays(1));
-            teamNameRepository.save(current.get());
-        } else {
-            teamNameRepository.save(teamName(team, oldName, team.getCode(), null, today.minusDays(1)));
+        boolean hadCurrent = history.stream().anyMatch(h -> h.getValidTo() == null);
+        // Tous les noms encore ouverts se terminent la veille, sauf le nouveau s'il y figure deja.
+        for (TeamName h : history) {
+            if (h.getValidTo() == null && !newName.equals(h.getName())) {
+                h.setValidTo(h.getValidFrom() != null && lastDay.isBefore(h.getValidFrom()) ? h.getValidFrom() : lastDay);
+                teamNameRepository.save(h);
+            }
         }
-        teamNameRepository.save(teamName(team, newName, info.shortName(), today, null));
+        if (!hadCurrent && !oldName.equals(newName) && !hasName(history, oldName)) {
+            teamNameRepository.save(teamName(team, oldName, team.getCode(), null, lastDay));
+        }
+        if (!hasName(history, newName)) {
+            teamNameRepository.save(teamName(team, newName, info.shortName(), today, null));
+        }
         team.setName(newName);
         report.teamsRenamed++;
         report.warnings.add("Equipe renommee : " + oldName + " -> " + newName);
         return teamRepository.save(team);
+    }
+
+    private static boolean hasName(List<TeamName> history, String name) {
+        return history.stream().anyMatch(h -> name.equals(h.getName()));
     }
 
     private static TeamName teamName(Team team, String name, String shortName, LocalDate from, LocalDate to) {
