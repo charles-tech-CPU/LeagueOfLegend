@@ -126,8 +126,10 @@ class LeaguepediaImportWriterTest {
         when(teamNameRepository.save(any(TeamName.class))).thenAnswer(i -> {
             TeamName n = i.getArgument(0, TeamName.class);
             // Comme la contrainte uq_team_name_history (equipe, nom) en base
-            if (n.getId() == null && teamNames.stream().anyMatch(o -> o.getTeam() == n.getTeam()
-                    && o.getName().equals(n.getName()))) {
+            if (n.getId() == null
+                    && teamNames.stream()
+                            .anyMatch(o ->
+                                    o.getTeam() == n.getTeam() && o.getName().equals(n.getName()))) {
                 throw new org.springframework.dao.DataIntegrityViolationException(
                         "uq_team_name_history : " + n.getName());
             }

@@ -189,7 +189,8 @@ public class LeaguepediaImportWriter {
         // Tous les noms encore ouverts se terminent la veille, sauf le nouveau s'il y figure deja.
         for (TeamName h : history) {
             if (h.getValidTo() == null && !newName.equals(h.getName())) {
-                h.setValidTo(h.getValidFrom() != null && lastDay.isBefore(h.getValidFrom()) ? h.getValidFrom() : lastDay);
+                h.setValidTo(
+                        h.getValidFrom() != null && lastDay.isBefore(h.getValidFrom()) ? h.getValidFrom() : lastDay);
                 teamNameRepository.save(h);
             }
         }
